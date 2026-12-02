@@ -1,6 +1,8 @@
 # EB Cylinder Trunk-Wake Spectral Slope Experiment (NERSC Perlmutter)
 
-This case tests and proves biophysical scalar-wake spectral selectivity around a vertical trunk cylinder (`D = 0.10 m`) in real air (`nu = 1.50e-5 m^2/s`, `Pr = 0.71`, `Sc = 0.62`, `Re_D = 2,400`) inside a triply periodic box (`1.28 m x 0.80 m x 0.40 m`) using ERF's multi-level `Anelastic` + Embedded Boundary (`EB`) solver.
+This case tests and proves biophysical scalar-wake spectral selectivity around a vertical trunk cylinder (`D = 0.10 m`) in real air (`nu = 1.50e-5 m^2/s`, `Pr = 0.71`, `Sc = 0.62`, `Re_D = 2,400`) inside a triply periodic box (`1.60 m x 0.80 m x 0.80 m` = `16 D x 8 D x 8 D`) using ERF's multi-level `Anelastic` + Embedded Boundary (`EB`) solver.
+
+Large-scale turbulence (`L_0 ~ 0.4 - 0.8 m >> D`) is continuously driven by a periodic sinusoidal ("Kolmogorov") vertical wind shear `U_target(z) = U_0 + dU_shear * cos(2*pi*z / L_z)` (`|U_0| = 0.36 m/s`, `|dU_shear| = 0.20 m/s`, `L_x = 2 * L_z` at peak Kelvin-Helmholtz growth rate), while 3-level static AMR (`dx = 5.0 mm -> 2.5 mm -> 1.25 mm`) and 28 virtual 100-Hz probes are focused around the maximum-shear inflection plane `z = L_z / 4 = 0.20 m`.
 
 ## Experimental Design (Single 135 s Run)
 

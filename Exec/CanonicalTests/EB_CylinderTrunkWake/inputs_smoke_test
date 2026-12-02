@@ -1,22 +1,17 @@
 # ==============================================================================
-# Fast Verification / Smoke-Test Input Deck (Runs in seconds on 1 CPU or 1 GPU)
-# Exercises:
-#   1. eb2.geometry = "cylinder" + 2-level Anelastic EB + MoistNoCondensation
-#   2. Scheduled EB heat & qv flux ON/OFF switching + zero-net-drift periodic sink
-#   3. Homogeneous background gradient production + bulk velocity forcing
-#   4. High-precision multi-variable wake probes (erf.sample_point_vars)
+# Fast Verification / Smoke-Test Input Deck (Periodic Kolmogorov Shear + 3-Level EB)
 # ==============================================================================
 
 erf.prob_name = "EB Cylinder Wake"
 
-max_step  = 12
+max_step  = 8
 erf.fixed_dt = 0.005
 
 amrex.fpe_trap_invalid = 1
 
-geometry.prob_lo     = -0.32  -0.40   0.00
-geometry.prob_hi     =  0.96   0.40   0.40
-amr.n_cell           =   64     40     20
+geometry.prob_lo     = -0.48  -0.40   0.00
+geometry.prob_hi     =  1.12   0.40   0.80
+amr.n_cell           =   64     32     32
 
 geometry.is_periodic = 1 1 1
 
@@ -26,38 +21,42 @@ erf.sum_interval   = 1
 erf.plot_int_1     = -1
 erf.check_int      = -1
 
-amr.max_level       = 1
-amr.ref_ratio       = 2
+amr.max_level       = 2
+amr.ref_ratio       = 2 2
 amr.blocking_factor = 8
 amr.max_grid_size   = 64
 amr.n_error_buf     = 0 0 0
 
-erf.refinement_indicators = box1
+erf.refinement_indicators = box1 box2
 erf.box1.max_level = 1
-erf.box1.in_box_lo = -0.16  -0.20  0.00
-erf.box1.in_box_hi =  0.48   0.20  0.40
+erf.box1.in_box_lo = -0.24  -0.20  0.00
+erf.box1.in_box_hi =  0.56   0.20  0.40
+
+erf.box2.max_level = 2
+erf.box2.in_box_lo = -0.14  -0.15  0.10
+erf.box2.in_box_hi =  0.36   0.15  0.30
 
 erf.coupling_type = "TwoWay"
 erf.cf_width      = 0
 erf.cf_set_width  = 0
 
-erf.terrain_type        = "EB"
-erf.write_eb_surface    = false
-erf.eb_boundary_type    = "NoSlipWall"
+erf.terrain_type     = "EB"
+erf.write_eb_surface = false
+erf.eb_boundary_type = "NoSlipWall"
 
 eb2.geometry                  = "cylinder"
 eb2.cylinder_radius           = 0.05
 eb2.cylinder_height           = -1.0
 eb2.cylinder_direction        = 2
-eb2.cylinder_center           = 0.0  0.0  0.20
+eb2.cylinder_center           = 0.0  0.0  0.40
 eb2.cylinder_has_fluid_inside = 0
 eb2.small_volfrac             = 1.0e-4
 
-erf.compressibility_type = Anelastic
-erf.moisture_model       = "MoistNoCondensation"
-erf.use_gravity          = false
-erf.use_coriolis         = false
-erf.abl_driver_type      = "None"
+erf.compressibility_type     = Anelastic
+erf.moisture_model           = "MoistNoCondensation"
+erf.use_gravity              = false
+erf.use_coriolis             = false
+erf.abl_driver_type          = "None"
 
 erf.dycore_horiz_adv_type    = "Centered_4th"
 erf.dycore_vert_adv_type     = "Centered_4th"
@@ -66,19 +65,23 @@ erf.dryscal_vert_adv_type    = "Centered_4th"
 erf.moistscal_horiz_adv_type = "Centered_4th"
 erf.moistscal_vert_adv_type  = "Centered_4th"
 
-erf.les_type             = "None"
-erf.pbl_type             = "None"
-erf.molec_diff_type      = "Constant"
-erf.rho0_trans           = 1.0
-erf.dynamic_viscosity    = 1.500e-4
-erf.alpha_T              = 2.113e-4
-erf.alpha_C              = 2.419e-4
-erf.mg_v                 = 0
+erf.les_type                 = "None"
+erf.pbl_type                 = "None"
+erf.molec_diff_type          = "Constant"
+erf.rho0_trans               = 1.0
+erf.dynamic_viscosity        = 1.500e-4
+erf.alpha_T                  = 2.113e-4
+erf.alpha_C                  = 2.419e-4
+erf.mg_v                     = 0
 
 erf.eb_drive_mean_vel       = true
 erf.eb_u_target             = 0.35453
 erf.eb_v_target             = 0.06251
 erf.eb_vel_tau              = 0.50
+erf.eb_shear_u_amp          = 0.19696
+erf.eb_shear_v_amp          = 0.03473
+erf.eb_shear_mode           = 1
+erf.eb_shear_tau            = 0.50
 
 erf.bg_dtheta_dz            = 0.20
 erf.bg_dqv_dz               = 2.0e-4
@@ -87,15 +90,13 @@ erf.bg_dscal_dz             = 0.20
 erf.eb_zero_net_scalar_flux = true
 erf.eb_flux_ramp_time       = 0.005
 
-# Toggle heat ON for steps 1..6 (t in [0.00, 0.03 s]), OFF for steps 7..12;
-# toggle qv ON for steps 7..12 (t in [0.03, 0.06 s])!
 erf.eb_th_flux              = 0.080
 erf.eb_th_flux_t_on         = 0.00
-erf.eb_th_flux_t_off        = 0.03
+erf.eb_th_flux_t_off        = 0.02
 
 erf.eb_qv_flux              = 8.0e-5
-erf.eb_qv_flux_t_on         = 0.03
-erf.eb_qv_flux_t_off        = 0.06
+erf.eb_qv_flux_t_on         = 0.02
+erf.eb_qv_flux_t_off        = 0.04
 
 erf.eb_scal_flux            = 0.0
 
@@ -109,10 +110,10 @@ prob.scalar_0 = 1.0
 prob.U_0      = 0.35453
 prob.V_0      = 0.06251
 prob.W_0      = 0.0
-prob.pert_amp = 0.025
+prob.pert_amp = 0.035
 
 erf.sample_point_interval  = 1
 erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
-erf.sample_point_real      = -0.200 0.180 0.200   0.150 0.026 0.200   0.300 0.053 0.200
+erf.sample_point_real      = -0.220 0.180 0.200   0.150 0.026 0.200   0.250 0.044 0.200
 erf.sample_point_log       = smoke_probe_up.log   smoke_probe_w1.log  smoke_probe_w2.log

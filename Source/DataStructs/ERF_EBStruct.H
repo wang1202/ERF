@@ -119,14 +119,22 @@ struct EBChoice {
         pp.query("bg_dscal_dz",  bg_dscal_dz);
         pp.query("bg_dscal_dy",  bg_dscal_dy);
 
-        // Optional fluid-volume-weighted bulk velocity controller for periodic EB wakes
+        // Optional fluid-volume-weighted bulk velocity + periodic Kolmogorov sinusoidal
+        // vertical wind shear controller: U_target(z) = eb_u_target + eb_shear_u_amp * cos(2*pi*mode*(z-z_lo)/L_z)
         pp.query("eb_drive_mean_vel", eb_drive_mean_vel);
         pp.query("eb_u_target",       eb_u_target);
         pp.query("eb_v_target",       eb_v_target);
         pp.query("eb_vel_tau",        eb_vel_tau);
+        eb_shear_tau = eb_vel_tau;
+        pp.query("eb_shear_u_amp",    eb_shear_u_amp);
+        pp.query("eb_shear_v_amp",    eb_shear_v_amp);
+        pp.query("eb_shear_mode",     eb_shear_mode);
+        pp.query("eb_shear_tau",      eb_shear_tau);
         if (eb_drive_mean_vel) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(eb_vel_tau > amrex::Real(0.0),
-                "erf.eb_vel_tau must be positive when erf.eb_drive_mean_vel = true");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(eb_vel_tau > amrex::Real(0.0) && eb_shear_tau > amrex::Real(0.0),
+                "erf.eb_vel_tau and erf.eb_shear_tau must be positive when erf.eb_drive_mean_vel = true");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(eb_shear_mode >= 1,
+                "erf.eb_shear_mode must be >= 1");
         }
     }
 
@@ -227,6 +235,11 @@ struct EBChoice {
         if (eb_drive_mean_vel) {
             amrex::Print() << "    eb_drive_mean_vel       : true (U=" << eb_u_target
                            << ", V=" << eb_v_target << ", tau=" << eb_vel_tau << ")" << std::endl;
+            if (eb_shear_u_amp != amrex::Real(0.0) || eb_shear_v_amp != amrex::Real(0.0)) {
+                amrex::Print() << "    eb_shear_amp (U, V)     : (" << eb_shear_u_amp
+                               << ", " << eb_shear_v_amp << "), mode=" << eb_shear_mode
+                               << ", tau=" << eb_shear_tau << std::endl;
+            }
         }
     }
 
@@ -255,10 +268,14 @@ struct EBChoice {
     amrex::Real bg_dscal_dz  = amrex::Real(0.0);
     amrex::Real bg_dscal_dy  = amrex::Real(0.0);
 
-    bool eb_drive_mean_vel   = false;
-    amrex::Real eb_u_target  = amrex::Real(0.0);
-    amrex::Real eb_v_target  = amrex::Real(0.0);
-    amrex::Real eb_vel_tau   = amrex::Real(1.0);
+    bool eb_drive_mean_vel     = false;
+    amrex::Real eb_u_target    = amrex::Real(0.0);
+    amrex::Real eb_v_target    = amrex::Real(0.0);
+    amrex::Real eb_vel_tau     = amrex::Real(1.0);
+    amrex::Real eb_shear_u_amp = amrex::Real(0.0);
+    amrex::Real eb_shear_v_amp = amrex::Real(0.0);
+    int         eb_shear_mode  = 1;
+    amrex::Real eb_shear_tau   = amrex::Real(1.0);
 };
 
 /**

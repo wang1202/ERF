@@ -264,8 +264,9 @@ AddEBScalarAndGradientSources (int level,
 
 /**
  * Drive the composite fluid-volume-averaged horizontal velocity (<u>_fluid, <v>_fluid)
- * toward (eb_u_target, eb_v_target) via a spatially uniform body force (zero curl)
- * in triply periodic EB wake simulations.
+ * toward (eb_u_target, eb_v_target), plus optional periodic Kolmogorov sinusoidal vertical
+ * wind shear (eb_shear_u_amp, eb_shear_v_amp) * cos(2*pi*mode*(z - z_lo)/L_z) projected
+ * strictly onto the single vertical mode k_z = 2*pi*mode/L_z so all cascade modes evolve freely.
  */
 AMREX_INLINE void
 AddEBMeanVelDrivingSources (int level,
@@ -288,9 +289,19 @@ AddEBMeanVelDrivingSources (int level,
         return;
     }
 
-    amrex::Real local_ru = amrex::Real(0.0);
-    amrex::Real local_rv = amrex::Real(0.0);
-    amrex::Real local_rm = amrex::Real(0.0);
+    const bool has_shear = (ebChoice.eb_shear_u_amp != amrex::Real(0.0)) ||
+                           (ebChoice.eb_shear_v_amp != amrex::Real(0.0));
+    const amrex::Real z_lo_dom = geom_vec[0].ProbLo(2);
+    const amrex::Real Lz_dom   = geom_vec[0].ProbHi(2) - z_lo_dom;
+    const amrex::Real kz_shear = amrex::Real(2.0) * amrex::Real(3.14159265358979323846)
+                               * static_cast<amrex::Real>(ebChoice.eb_shear_mode) / Lz_dom;
+
+    amrex::Real local_ru  = amrex::Real(0.0);
+    amrex::Real local_rv  = amrex::Real(0.0);
+    amrex::Real local_rm  = amrex::Real(0.0);
+    amrex::Real local_ruc = amrex::Real(0.0);
+    amrex::Real local_rvc = amrex::Real(0.0);
+    amrex::Real local_rc2 = amrex::Real(0.0);
 
     for (int lev = 0; lev <= finest_level; ++lev) {
         const amrex::EBFArrayBoxFactory* ebf = (lev < static_cast<int>(eb_fact_vec.size()))
@@ -301,10 +312,14 @@ AddEBMeanVelDrivingSources (int level,
         const amrex::MultiFab* fmask_mf = (lev < finest_level) ? fine_mask[lev+1].get() : nullptr;
 
         const auto dx_lev = geom_vec[lev].CellSizeArray();
-        const amrex::Real vol_l = dx_lev[0] * dx_lev[1] * dx_lev[2];
+        const amrex::Real dz_l  = dx_lev[2];
+        const amrex::Real vol_l = dx_lev[0] * dx_lev[1] * dz_l;
+        const amrex::Real z0_l  = geom_vec[lev].ProbLo(2);
 
-        amrex::ReduceOps<amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum> reduce_op;
-        amrex::ReduceData<amrex::Real, amrex::Real, amrex::Real> reduce_data(reduce_op);
+        amrex::ReduceOps<amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum,
+                         amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum> reduce_op;
+        amrex::ReduceData<amrex::Real, amrex::Real, amrex::Real,
+                          amrex::Real, amrex::Real, amrex::Real> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
 
         for (amrex::MFIter mfi(cons_mf, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
@@ -328,33 +343,56 @@ AddEBMeanVelDrivingSources (int level,
             {
                 const amrex::Real vf = has_vf ? vfrac_arr(i,j,k) : amrex::Real(1.0);
                 if (vf <= amrex::Real(0.0)) {
-                    return {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)};
+                    return {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
+                            amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)};
                 }
                 const amrex::Real wmask = has_fmask ? mask_arr(i,j,k) : amrex::Real(1.0);
                 if (wmask <= amrex::Real(0.0)) {
-                    return {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)};
+                    return {amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0),
+                            amrex::Real(0.0), amrex::Real(0.0), amrex::Real(0.0)};
                 }
                 const amrex::Real dm   = wmask * cons_arr(i,j,k,Rho_comp) * vol_l * vf;
                 const amrex::Real u_cc = amrex::Real(0.5) * (u_arr(i,j,k) + u_arr(i+1,j,k));
                 const amrex::Real v_cc = amrex::Real(0.5) * (v_arr(i,j,k) + v_arr(i,j+1,k));
-                return {dm * u_cc, dm * v_cc, dm};
+                amrex::Real cz = amrex::Real(0.0);
+                if (has_shear) {
+                    const amrex::Real z_cc = z0_l + (k + amrex::Real(0.5)) * dz_l;
+                    cz = std::cos(kz_shear * (z_cc - z_lo_dom));
+                }
+                return {dm * u_cc, dm * v_cc, dm,
+                        dm * u_cc * cz, dm * v_cc * cz, dm * cz * cz};
             });
         }
 
         ReduceTuple hv = reduce_data.value(reduce_op);
-        local_ru += amrex::get<0>(hv);
-        local_rv += amrex::get<1>(hv);
-        local_rm += amrex::get<2>(hv);
+        local_ru  += amrex::get<0>(hv);
+        local_rv  += amrex::get<1>(hv);
+        local_rm  += amrex::get<2>(hv);
+        local_ruc += amrex::get<3>(hv);
+        local_rvc += amrex::get<4>(hv);
+        local_rc2 += amrex::get<5>(hv);
     }
 
-    amrex::Real sums[3] = {local_ru, local_rv, local_rm};
-    amrex::ParallelDescriptor::ReduceRealSum(sums, 3);
+    amrex::Real sums[6] = {local_ru, local_rv, local_rm, local_ruc, local_rvc, local_rc2};
+    amrex::ParallelDescriptor::ReduceRealSum(sums, 6);
     if (sums[2] <= amrex::Real(0.0)) { return; }
 
     const amrex::Real u_mean = sums[0] / sums[2];
     const amrex::Real v_mean = sums[1] / sums[2];
-    const amrex::Real ax_force = (ebChoice.eb_u_target - u_mean) / ebChoice.eb_vel_tau;
-    const amrex::Real ay_force = (ebChoice.eb_v_target - v_mean) / ebChoice.eb_vel_tau;
+    const amrex::Real ax_mean_force = (ebChoice.eb_u_target - u_mean) / ebChoice.eb_vel_tau;
+    const amrex::Real ay_mean_force = (ebChoice.eb_v_target - v_mean) / ebChoice.eb_vel_tau;
+
+    amrex::Real ax_shear_force = amrex::Real(0.0);
+    amrex::Real ay_shear_force = amrex::Real(0.0);
+    if (has_shear && sums[5] > amrex::Real(0.0)) {
+        const amrex::Real u_cos_amp = sums[3] / sums[5];
+        const amrex::Real v_cos_amp = sums[4] / sums[5];
+        ax_shear_force = (ebChoice.eb_shear_u_amp - u_cos_amp) / ebChoice.eb_shear_tau;
+        ay_shear_force = (ebChoice.eb_shear_v_amp - v_cos_amp) / ebChoice.eb_shear_tau;
+    }
+
+    const amrex::Real z0_cur = geom_vec[level].ProbLo(2);
+    const amrex::Real dz_cur = geom_vec[level].CellSize(2);
 
     const amrex::EBFArrayBoxFactory* ebf_cur =
         (solverChoice.terrain_type == TerrainType::EB && level < static_cast<int>(eb_fact_vec.size()))
@@ -388,13 +426,23 @@ AddEBMeanVelDrivingSources (int level,
         {
             if (is_sv && apx_arr(i,j,k) <= amrex::Real(0.0)) { return; }
             const amrex::Real rho_f = amrex::Real(0.5) * (cons_arr(i,j,k,Rho_comp) + cons_arr(i-1,j,k,Rho_comp));
-            xsrc_arr(i,j,k) += rho_f * ax_force;
+            amrex::Real cz = amrex::Real(0.0);
+            if (has_shear) {
+                const amrex::Real z_cc = z0_cur + (k + amrex::Real(0.5)) * dz_cur;
+                cz = std::cos(kz_shear * (z_cc - z_lo_dom));
+            }
+            xsrc_arr(i,j,k) += rho_f * (ax_mean_force + ax_shear_force * cz);
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             if (is_sv && apy_arr(i,j,k) <= amrex::Real(0.0)) { return; }
             const amrex::Real rho_f = amrex::Real(0.5) * (cons_arr(i,j,k,Rho_comp) + cons_arr(i,j-1,k,Rho_comp));
-            ysrc_arr(i,j,k) += rho_f * ay_force;
+            amrex::Real cz = amrex::Real(0.0);
+            if (has_shear) {
+                const amrex::Real z_cc = z0_cur + (k + amrex::Real(0.5)) * dz_cur;
+                cz = std::cos(kz_shear * (z_cc - z_lo_dom));
+            }
+            ysrc_arr(i,j,k) += rho_f * (ay_mean_force + ay_shear_force * cz);
         });
     }
 }

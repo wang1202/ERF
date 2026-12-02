@@ -1,15 +1,21 @@
 # ==============================================================================
-# ERF Production Input Deck: Triply Periodic Cylinder Trunk-Wake Spectral Proof
+# ERF Production Input Deck: Periodic Shear + Cylinder Trunk-Wake Spectral Proof
 # ==============================================================================
-# Physical Setup (100% Real Air Properties):
+# Physical Setup (100% Real Air Properties + Large-Scale Wind Shear):
 #   - Vertical trunk/stem cylinder: D = 0.10 m (radius R = 0.05 m) at (0, 0)
-#   - Triply periodic domain: 1.28 m x 0.80 m x 0.40 m (12.8 D x 8.0 D x 4.0 D)
-#   - Mean understory wind |U_0| = 0.36 m/s tilted by 10 deg (Ux=0.3545, Uy=0.0625 m/s)
-#     so periodic wakes miss the downstream cylinder's stagnation point -> Re_D = 2,400
+#   - Triply periodic domain: 1.60 m x 0.80 m x 0.80 m (16.0 D x 8.0 D x 8.0 D)
+#     with L_x = 2.0 * L_z so the gravest streamwise wave (k_x = 0.5 * k_z) sits
+#     at peak Kelvin-Helmholtz inflectional growth rate of the Kolmogorov shear!
+#   - Periodic sinusoidal ("Kolmogorov") vertical wind shear:
+#       U_target(z) = U_0 + dU_shear * cos(2*pi*z / L_z)
+#     with |U_0| = 0.36 m/s (Re_D = 2,400 at z = L_z/4 = 0.20 m) and
+#     |dU_shear| = 0.20 m/s (Re_K ~ 1,700; unidirectional 0.16..0.56 m/s;
+#     peak shear |dU/dz| = 1.57 s^-1 at z = 0.20 m generating large 0.4-0.8 m
+#     3-D eddies that feed a genuine -5/3 cascade into the trunk wake!)
 #   - True air viscosity & diffusivities: nu = 1.50e-5 m^2/s,
 #     alpha_T = 2.113e-5 m^2/s (Pr = 0.71), alpha_C = 2.419e-5 m^2/s (Sc = 0.62)
 #   - 3-Phase Surface-Flux Switching Experiment (stop_time = 135.0 s):
-#       * [  0.0,  25.0 s] : 3-D wake & -5/3 background gradient spin-up (both OFF)
+#       * [  0.0,  25.0 s] : 3-D K-H shear + wake spin-up (both fluxes OFF)
 #       * [ 25.0,  60.0 s] : Phase 1 (Night Control)   -- Heat OFF, qv OFF, scalar OFF
 #       * [ 60.0,  97.5 s] : Phase 2 (Sunlit Bark)     -- Heat ON,  qv OFF, scalar OFF
 #       * [ 97.5, 135.0 s] : Phase 3 (Flip / Washout)  -- Heat OFF, qv ON,  scalar OFF
@@ -25,9 +31,9 @@ amrex.the_arena_is_managed = 0
 fabarray.mfiter_tile_size = 1024 1024 1024
 
 # -------------------------- DOMAIN & PERIODICITY ------------------------------
-geometry.prob_lo     = -0.32  -0.40   0.00
-geometry.prob_hi     =  0.96   0.40   0.40
-amr.n_cell           =  256    160     80     # Level 0: dx = 5.0 mm isotropic
+geometry.prob_lo     = -0.48  -0.40   0.00
+geometry.prob_hi     =  1.12   0.40   0.80
+amr.n_cell           =  320    160    160     # Level 0: dx = 5.0 mm isotropic (8.19M cells)
 
 geometry.is_periodic = 1 1 1
 
@@ -46,10 +52,12 @@ erf.plot_file_1    = plt
 erf.plot_per_1     = 25.0     # Full 3D plotfile snapshot once per phase
 erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta scalar qv volfrac
 
-# -------------------------- STATIC 3-LEVEL AMR --------------------------------
-# Level 0: dx = 5.00 mm (full periodic box: 256 x 160 x 80   =  3.28M cells)
-# Level 1: dx = 2.50 mm (cylinder + wake:   384 x 224 x 160  = 13.76M cells)
-# Level 2: dx = 1.25 mm (skin + probe core: 512 x 256 x 320  = 41.94M cells)
+# -------------------------- FOCUSED 3-LEVEL STATIC AMR ------------------------
+# Focused around the z = L_z/4 = 0.20 m peak-shear inflection zone (where U(z) = U_0
+# and |dU/dz| is maximal; total cells = 45.3M across all 3 levels):
+#   Level 0: dx = 5.00 mm (full shear box:    320 x 160 x 160 =  8.19M cells)
+#   Level 1: dx = 2.50 mm (shear-wake band:   416 x 224 x 128 = 11.93M cells)
+#   Level 2: dx = 1.25 mm (skin + probe core: 512 x 256 x 192 = 25.17M cells)
 amr.max_level       = 2
 amr.ref_ratio       = 2 2
 amr.blocking_factor = 16
@@ -59,36 +67,36 @@ amr.n_error_buf     = 0 0 0
 erf.refinement_indicators = box1 box2
 
 erf.box1.max_level = 1
-erf.box1.in_box_lo = -0.16  -0.24  0.00
-erf.box1.in_box_hi =  0.80   0.32  0.40
+erf.box1.in_box_lo = -0.24  -0.24  0.04
+erf.box1.in_box_hi =  0.80   0.32  0.36
 
 erf.box2.max_level = 2
-erf.box2.in_box_lo = -0.12  -0.12  0.00
-erf.box2.in_box_hi =  0.52   0.20  0.40
+erf.box2.in_box_lo = -0.12  -0.12  0.08
+erf.box2.in_box_hi =  0.52   0.20  0.32
 
 erf.coupling_type = "TwoWay"
 erf.cf_width      = 0
 erf.cf_set_width  = 0
 
 # -------------------------- EMBEDDED BOUNDARY (D = 10 cm CYLINDER) ------------
-erf.terrain_type        = "EB"
-erf.write_eb_surface    = false
-erf.eb_boundary_type    = "NoSlipWall"
+erf.terrain_type     = "EB"
+erf.write_eb_surface = false
+erf.eb_boundary_type = "NoSlipWall"
 
 eb2.geometry                  = "cylinder"
 eb2.cylinder_radius           = 0.05          # R = 0.05 m => D = 0.10 m
-eb2.cylinder_height           = -1.0          # Spans full periodic z extent
+eb2.cylinder_height           = -1.0          # Spans full periodic z extent [0, 0.80 m]
 eb2.cylinder_direction        = 2             # Vertical (z) trunk axis
-eb2.cylinder_center           = 0.0  0.0  0.20
+eb2.cylinder_center           = 0.0  0.0  0.40
 eb2.cylinder_has_fluid_inside = 0
 eb2.small_volfrac             = 1.0e-4
 
 # -------------------------- SOLVER & REAL-AIR DNS TRANSPORT -------------------
-erf.compressibility_type = Anelastic
-erf.moisture_model       = "MoistNoCondensation"
-erf.use_gravity          = false              # Pure passive-scalar test (set true to test Ri_D << 1 buoyancy)
-erf.use_coriolis         = false
-erf.abl_driver_type      = "None"
+erf.compressibility_type     = Anelastic
+erf.moisture_model           = "MoistNoCondensation"
+erf.use_gravity              = false          # Pure passive-scalar test (set true to test Ri_D << 1 buoyancy)
+erf.use_coriolis             = false
+erf.abl_driver_type          = "None"
 
 # Non-dissipative 4th-order centered advection (compatible with EB & ideal for DNS spectra)
 erf.dycore_horiz_adv_type    = "Centered_4th"
@@ -98,44 +106,50 @@ erf.dryscal_vert_adv_type    = "Centered_4th"
 erf.moistscal_horiz_adv_type = "Centered_4th"
 erf.moistscal_vert_adv_type  = "Centered_4th"
 
-erf.les_type             = "None"
-erf.pbl_type             = "None"
-erf.molec_diff_type      = "Constant"
-erf.rho0_trans           = 1.0
-erf.dynamic_viscosity    = 1.500e-5           # Real air nu = 1.50e-5 m^2/s
-erf.alpha_T              = 2.113e-5           # Pr = nu / alpha_T = 0.71
-erf.alpha_C              = 2.419e-5           # Sc = nu / alpha_C = 0.62 (for qv & scalar)
+erf.les_type                 = "None"
+erf.pbl_type                 = "None"
+erf.molec_diff_type          = "Constant"
+erf.rho0_trans               = 1.0
+erf.dynamic_viscosity        = 1.500e-5       # Real air nu = 1.50e-5 m^2/s
+erf.alpha_T                  = 2.113e-5       # Pr = nu / alpha_T = 0.71
+erf.alpha_C                  = 2.419e-5       # Sc = nu / alpha_C = 0.62 (for qv & scalar)
 
-erf.mg_v                 = 0
+erf.mg_v                     = 0
 
-# -------------------------- PERIODIC FLOW & SCALAR CLOSURES -------------------
-# 1. Lock fluid-volume-averaged bulk wind to |U_0| = 0.36 m/s at 10 deg tilt
-erf.eb_drive_mean_vel    = true
-erf.eb_u_target          = 0.35453
-erf.eb_v_target          = 0.06251
-erf.eb_vel_tau           = 0.50
+# -------------------------- LARGE-SCALE SHEAR & SCALAR CLOSURES ---------------
+# 1. Bulk wind |U_0| = 0.36 m/s + periodic Kolmogorov vertical wind shear
+#    |dU_shear| = 0.20 m/s * cos(2*pi*z / L_z) along 10-deg wind direction
+#    (drives ONLY k_z = 2*pi/L_z so all cascade modes evolve freely!)
+erf.eb_drive_mean_vel       = true
+erf.eb_u_target             = 0.35453
+erf.eb_v_target             = 0.06251
+erf.eb_vel_tau              = 0.50
+erf.eb_shear_u_amp          = 0.19696
+erf.eb_shear_v_amp          = 0.03473
+erf.eb_shear_mode           = 1
+erf.eb_shear_tau            = 0.50
 
 # 2. Weak background vertical scalar gradients -> stationary -5/3 cascade when EB flux is OFF
-erf.bg_dtheta_dz         = 0.20               # [K / m]
-erf.bg_dqv_dz            = 2.0e-4             # [(kg/kg) / m] (= 0.20 g/kg per m)
-erf.bg_dscal_dz          = 0.20               # [scalar / m]
+erf.bg_dtheta_dz            = 0.20            # [K / m]
+erf.bg_dqv_dz               = 2.0e-4          # [(kg/kg) / m] (= 0.20 g/kg per m)
+erf.bg_dscal_dz             = 0.20            # [scalar / m]
 
 # 3. Time-scheduled EB cylinder surface scalar fluxes + exact zero-net-drift periodic sink
 erf.eb_zero_net_scalar_flux = true
 erf.eb_flux_ramp_time       = 2.0             # Smooth 2 s C1 cosine switch
 
 # Sensible heat kinematic flux: ON in Phase 2 [60.0, 97.5 s], OFF in Phases 1 & 3
-erf.eb_th_flux           = 0.060              # [K m/s] (~ 60-72 W/m^2 sunlit bark heating)
-erf.eb_th_flux_t_on      = 60.0
-erf.eb_th_flux_t_off     = 97.5
+erf.eb_th_flux              = 0.060           # [K m/s] (~ 60-72 W/m^2 sunlit bark heating)
+erf.eb_th_flux_t_on         = 60.0
+erf.eb_th_flux_t_off        = 97.5
 
 # Water vapor kinematic flux: OFF in Phases 1 & 2, ON in Phase 3 [97.5, 135.0 s]
-erf.eb_qv_flux           = 6.0e-5             # [(kg/kg) m/s] (matched dimensionless Péclet/flux ratio)
-erf.eb_qv_flux_t_on      = 97.5
-erf.eb_qv_flux_t_off     = 135.0
+erf.eb_qv_flux              = 6.0e-5          # [(kg/kg) m/s] (matched Péclet/flux ratio)
+erf.eb_qv_flux_t_on         = 97.5
+erf.eb_qv_flux_t_off        = 135.0
 
 # Passive scalar: permanently OFF (0.0) throughout [0, 135 s] as continuous -5/3 reference!
-erf.eb_scal_flux         = 0.0
+erf.eb_scal_flux            = 0.0
 
 # -------------------------- INITIALIZATION ------------------------------------
 erf.init_type                = "uniform"
@@ -148,29 +162,30 @@ prob.scalar_0 = 1.0                           # Background passive scalar
 prob.U_0      = 0.35453
 prob.V_0      = 0.06251
 prob.W_0      = 0.0
-prob.pert_amp = 0.025                         # 3D multi-mode seed -> immediate 3D vortex shedding
+prob.pert_amp = 0.035                         # Seeds gravest K-H roller + 3D breakdown modes
 
 # -------------------------- 100-Hz VIRTUAL SONIC / IRGA PROBES ----------------
-# 28 point probes sampled on finest AMR level every 0.01 s (100 Hz, f_Nyquist = 50 Hz):
-#   - 4 upstream ambient reference probes at x = -2.0 D (-0.20 m) across z = 0.05..0.35 m
-#   - 16 wake centerline probes at x/D = 1.5, 2.5, 3.5, 4.5 along 10-deg wake axis y_c = x*tan(10 deg)
-#     across 4 spanwise z-levels (averaging 4 z-planes cuts spectral variance by 4x!)
-#   - 8 shear-layer offset probes at x/D = 1.5 & 2.5, y = y_c +/- 0.45 D across z = 0.15, 0.25 m
+# 28 point probes centered symmetrically around the peak-shear inflection plane
+# z_1 = L_z/4 = 0.200 m (z = 0.140, 0.180, 0.220, 0.260 m, where U(z) ~ U_0 and
+# |dU/dz| = 1.57 s^-1 is maximal), sampled every 0.01 s (100 Hz):
+#   - 4 upstream shear-cascade reference probes at x = -2.2 D (-0.22 m, inside Level 1)
+#   - 16 wake centerline probes at x/D = 1.5, 2.5, 3.5, 4.5 (inside Level 2, dx = 1.25 mm)
+#   - 8 shear-layer offset probes at x/D = 1.5 & 2.5, y = y_c +/- 0.45 D (inside Level 2)
 erf.sample_point_per       = 0.01
 erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
 
 erf.sample_point_real = \
-    -0.200  0.180  0.050   -0.200  0.180  0.150   -0.200  0.180  0.250   -0.200  0.180  0.350 \
-     0.150  0.026  0.050    0.150  0.026  0.150    0.150  0.026  0.250    0.150  0.026  0.350 \
-     0.250  0.044  0.050    0.250  0.044  0.150    0.250  0.044  0.250    0.250  0.044  0.350 \
-     0.350  0.062  0.050    0.350  0.062  0.150    0.350  0.062  0.250    0.350  0.062  0.350 \
-     0.450  0.079  0.050    0.450  0.079  0.150    0.450  0.079  0.250    0.450  0.079  0.350 \
-     0.150  0.071  0.150    0.150  0.071  0.250    0.150 -0.019  0.150    0.150 -0.019  0.250 \
-     0.250  0.089  0.150    0.250  0.089  0.250    0.250 -0.001  0.150    0.250 -0.001  0.250
+    -0.220  0.180  0.140   -0.220  0.180  0.180   -0.220  0.180  0.220   -0.220  0.180  0.260 \
+     0.150  0.026  0.140    0.150  0.026  0.180    0.150  0.026  0.220    0.150  0.026  0.260 \
+     0.250  0.044  0.140    0.250  0.044  0.180    0.250  0.044  0.220    0.250  0.044  0.260 \
+     0.350  0.062  0.140    0.350  0.062  0.180    0.350  0.062  0.220    0.350  0.062  0.260 \
+     0.450  0.079  0.140    0.450  0.079  0.180    0.450  0.079  0.220    0.450  0.079  0.260 \
+     0.150  0.071  0.180    0.150  0.071  0.220    0.150 -0.019  0.180    0.150 -0.019  0.220 \
+     0.250  0.089  0.180    0.250  0.089  0.220    0.250 -0.001  0.180    0.250 -0.001  0.220
 
 erf.sample_point_log = \
-    probe_up_x-2.0D_z1.log     probe_up_x-2.0D_z2.log     probe_up_x-2.0D_z3.log     probe_up_x-2.0D_z4.log \
+    probe_up_x-2.2D_z1.log     probe_up_x-2.2D_z2.log     probe_up_x-2.2D_z3.log     probe_up_x-2.2D_z4.log \
     probe_wake_x1.5D_z1.log    probe_wake_x1.5D_z2.log    probe_wake_x1.5D_z3.log    probe_wake_x1.5D_z4.log \
     probe_wake_x2.5D_z1.log    probe_wake_x2.5D_z2.log    probe_wake_x2.5D_z3.log    probe_wake_x2.5D_z4.log \
     probe_wake_x3.5D_z1.log    probe_wake_x3.5D_z2.log    probe_wake_x3.5D_z3.log    probe_wake_x3.5D_z4.log \

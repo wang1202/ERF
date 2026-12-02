@@ -63,13 +63,15 @@ def compute_welch_slope(t, series_list, t_lo, t_hi, f_lo, f_hi):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=".")
-    ap.add_argument("--station", default="x2.5D", help="Wake station tag, e.g. x1.5D, x2.5D, x3.5D, x4.5D")
+    ap.add_argument("--station", default="wake_x2.5D",
+                    help="Probe station tag, e.g. up_x-2.2D, wake_x1.5D, wake_x2.5D, wake_x3.5D, wake_x4.5D")
     ap.add_argument("--fmin", type=float, default=0.6, help="Lower wake-band frequency [Hz]")
     ap.add_argument("--fmax", type=float, default=6.0, help="Upper wake-band frequency [Hz]")
     ap.add_argument("--out", default="erf_trunk_wake_spectral_proof.png")
     args = ap.parse_args()
 
-    pattern = os.path.join(args.run_dir, f"probe_wake_{args.station}_z*.log")
+    station_tag = args.station if ("wake_" in args.station or "up_" in args.station or "sh" in args.station) else f"wake_{args.station}"
+    pattern = os.path.join(args.run_dir, f"probe_{station_tag}_z*.log")
     files = sorted(glob.glob(pattern))
     if not files:
         raise FileNotFoundError(f"No probe logs matching {pattern}")
