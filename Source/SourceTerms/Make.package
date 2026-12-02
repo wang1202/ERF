@@ -24,4 +24,5 @@ CEXE_headers += ERF_ForestDrag.H
 CEXE_headers += ERF_MassSource.H
 CEXE_headers += ERF_CanopyBiophysics.H
 CEXE_headers += ERF_CanopyTurbulence.H
+CEXE_headers += ERF_EBScalarSources.H
 CEXE_headers += ERF_ForestUtils.H

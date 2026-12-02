@@ -24,7 +24,7 @@ ERF::sum_integrated_quantities (double time)
     BL_PROFILE("ERF::sum_integrated_quantities()");
 
     // The point and line logs are asked for by name, so they are written whatever erf.v is
-    if (sample_point_sampler) {
+    if (sample_point_sampler && sample_point_interval <= 0 && sample_point_per <= zero) {
         run_line_sampler(*sample_point_sampler);
     }
     if (sample_line_sampler) {

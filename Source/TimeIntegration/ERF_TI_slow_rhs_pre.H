@@ -240,6 +240,35 @@
                                            solverChoice);
         }
 
+        // Prescribed time-scheduled EB cut-cell scalar fluxes, periodic zero-mean sink,
+        // and homogeneous background scalar gradient production
+        if (solverChoice.ebChoice.has_eb_scalar_or_bg_sources()) {
+            Vector<const EBFArrayBoxFactory*> eb_fact_vec(finest_level + 1, nullptr);
+            if (solverChoice.terrain_type == TerrainType::EB) {
+                for (int lev_i = 0; lev_i <= finest_level; ++lev_i) {
+                    eb_fact_vec[lev_i] = get_eb(lev_i).get_const_factory().get();
+                }
+            }
+            if (solverChoice.ebChoice.eb_zero_net_scalar_flux) {
+                for (int lev_i = 0; lev_i < finest_level; ++lev_i) {
+                    const auto& c_ba = (lev_i == level) ? S_data[IntVars::cons].boxArray()
+                                                        : vars_new[lev_i][Vars::cons].boxArray();
+                    const auto& c_dm = (lev_i == level) ? S_data[IntVars::cons].DistributionMap()
+                                                        : vars_new[lev_i][Vars::cons].DistributionMap();
+                    if (!fine_mask[lev_i+1] ||
+                        fine_mask[lev_i+1]->boxArray() != c_ba ||
+                        fine_mask[lev_i+1]->DistributionMap() != c_dm) {
+                        fine_mask[lev_i+1] = std::make_unique<MultiFab>(c_ba, c_dm, 1, 0);
+                        build_fine_mask(lev_i+1, *fine_mask[lev_i+1]);
+                    }
+                }
+            }
+            AddEBScalarAndGradientSources(level, finest_level, static_cast<Real>(old_stage_time),
+                                          cc_src, S_data[IntVars::cons], yvel_new, zvel_new,
+                                          fine_geom, solverChoice, geom, vars_new,
+                                          fine_mask, eb_fact_vec);
+        }
+
         // *****************************************************************************
         // Define the pressure gradient
         // *****************************************************************************
@@ -321,6 +350,30 @@
         add_thin_body_sources(xmom_src, ymom_src, zmom_src,
                               xflux_imask[level], yflux_imask[level], zflux_imask[level],
                               thin_xforce[level], thin_yforce[level], thin_zforce[level]);
+
+        if (solverChoice.ebChoice.eb_drive_mean_vel) {
+            Vector<const EBFArrayBoxFactory*> eb_fact_vec(finest_level + 1, nullptr);
+            if (solverChoice.terrain_type == TerrainType::EB) {
+                for (int lev_i = 0; lev_i <= finest_level; ++lev_i) {
+                    eb_fact_vec[lev_i] = get_eb(lev_i).get_const_factory().get();
+                }
+            }
+            for (int lev_i = 0; lev_i < finest_level; ++lev_i) {
+                const auto& c_ba = (lev_i == level) ? S_data[IntVars::cons].boxArray()
+                                                    : vars_new[lev_i][Vars::cons].boxArray();
+                const auto& c_dm = (lev_i == level) ? S_data[IntVars::cons].DistributionMap()
+                                                    : vars_new[lev_i][Vars::cons].DistributionMap();
+                if (!fine_mask[lev_i+1] ||
+                    fine_mask[lev_i+1]->boxArray() != c_ba ||
+                    fine_mask[lev_i+1]->DistributionMap() != c_dm) {
+                    fine_mask[lev_i+1] = std::make_unique<MultiFab>(c_ba, c_dm, 1, 0);
+                    build_fine_mask(lev_i+1, *fine_mask[lev_i+1]);
+                }
+            }
+            AddEBMeanVelDrivingSources(level, finest_level, xmom_src, ymom_src,
+                                       S_data[IntVars::cons], xvel_new, yvel_new,
+                                       solverChoice, geom, vars_new, fine_mask, eb_fact_vec);
+        }
 
         // *****************************************************************************
         // Pseudo-incompressible: advect the cell-centered scalars of this stage with the upwind

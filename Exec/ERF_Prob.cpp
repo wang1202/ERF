@@ -152,6 +152,10 @@ Problem::init_custom_pert (
     else if (my_prob_name_ci == "eb poiseuille") {
 #include "Prob/ERF_InitCustomPert_EBPoiseuille.H"
     }
+    else if (my_prob_name_ci == "eb cylinder wake" ||
+             my_prob_name_ci == "eb trunk wake") {
+#include "Prob/ERF_InitCustomPert_EBCylinderWake.H"
+    }
     else if (my_prob_name_ci == "anelastic wall diffusion") {
 #include "Prob/ERF_InitCustomPert_AnelasticWallDiffusion.H"
     }
@@ -275,6 +279,10 @@ Problem::init_custom_pert_vels (
               (my_prob_name_ci == "eb poiseuille"        ) ||
               (my_prob_name_ci == "multispecies bubble"  ) ) {
 #include "Prob/ERF_InitCustomPertVels_ConstantU.H"
+    }
+    else if (my_prob_name_ci == "eb cylinder wake" ||
+             my_prob_name_ci == "eb trunk wake") {
+#include "Prob/ERF_InitCustomPertVels_EBCylinderWake.H"
     }
     else if (my_prob_name_ci == "terrain - 3d hemisphere") {
 #include "Prob/ERF_InitCustomPertVels_Terrain3DHemisphere.H"

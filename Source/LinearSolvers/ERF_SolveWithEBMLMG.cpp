@@ -91,8 +91,10 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
     auto bclo = get_lo_projection_bc(geom,domain_bc_type);
     auto bchi = get_hi_projection_bc(geom,domain_bc_type);
 
-    amrex::Print() << "BCLO " << bclo[0] << " " << bclo[1] << " " << bclo[2] << std::endl;
-    amrex::Print() << "BCHI " << bchi[0] << " " << bchi[1] << " " << bchi[2] << std::endl;
+    if (mg_verbose > 0) {
+        amrex::Print() << "BCLO " << bclo[0] << " " << bclo[1] << " " << bclo[2] << std::endl;
+        amrex::Print() << "BCHI " << bchi[0] << " " << bchi[1] << " " << bchi[2] << std::endl;
+    }
 
     // ****************************************************************************
     // Multigrid solve

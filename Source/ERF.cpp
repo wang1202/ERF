@@ -1861,6 +1861,12 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
         sum_acoustic_energy(time);
     }
 
+    if (sample_point_sampler && (sample_point_interval > 0 || sample_point_per > zero)) {
+        if (is_it_time_for_action(nstep, time, dt_lev0, sample_point_interval, sample_point_per)) {
+            run_line_sampler(*sample_point_sampler);
+        }
+    }
+
     if (solverChoice.any_perturbation()) {
         if (is_it_time_for_action(nstep, time, dt_lev0, pert_interval, -one)) {
             turbPert.debug(time);
@@ -3657,6 +3663,8 @@ ERF::InitData_post ()
             Abort("erf.sample_point_log must give exactly one log name per point of erf." + key);
         }
         if (num_sampleptlogs > 0) {
+            pp.queryAdd("sample_point_interval", sample_point_interval);
+            pp.queryAdd("sample_point_per", sample_point_per);
             Vector<std::string> sampleptlogname;
             pp.getarr("sample_point_log", sampleptlogname, 0, num_sampleptlogs);
             sample_point_sampler = std::make_unique<LineSampler>(cells, points, sampleptlogname,
@@ -3773,6 +3781,12 @@ ERF::InitData_post ()
         sum_derived_quantities(t_new[0]);
         sum_energy_quantities(t_new[0]);
         sum_acoustic_energy(t_new[0]);
+    }
+
+    if (sample_point_sampler && (sample_point_interval > 0 || sample_point_per > zero)) {
+        if (is_it_time_for_action(istep[0], t_new[0], dt[0], sample_point_interval, sample_point_per)) {
+            run_line_sampler(*sample_point_sampler);
+        }
     }
 
     // Create object to do line and plane sampling if needed

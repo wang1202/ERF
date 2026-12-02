@@ -3044,6 +3044,9 @@ private:
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
     std::unique_ptr<LineSampler> sample_line_sampler = nullptr;
     // erf.sample_point / _real / _latlon: single cells, written to logs at the same cadence
+    // unless erf.sample_point_interval or erf.sample_point_per overrides it
+    int sample_point_interval = -1;
+    amrex::Real sample_point_per = -one;
     std::unique_ptr<LineSampler> sample_point_sampler = nullptr;
     std::unique_ptr<PlaneSampler> plane_sampler = nullptr;
 

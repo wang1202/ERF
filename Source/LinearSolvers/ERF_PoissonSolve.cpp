@@ -1055,7 +1055,8 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
                     });
                 }
                 vol = wgt.sum();
-            } else if (solverChoice.mesh_type == MeshType::ConstantDz) {
+            } else if (solverChoice.mesh_type == MeshType::ConstantDz &&
+                       solverChoice.terrain_type != TerrainType::EB) {
                 vol = rhs_sub[0].boxArray().numPts();
             } else {
                 vol = dJ_sub.sum();

@@ -9,6 +9,7 @@
 #include "ERF.H"
 
 #include "AMReX_EB2_IF_Box.H"
+#include "AMReX_EB2_IF_Cylinder.H"
 #include "AMReX_EB2_IF_Sphere.H"
 #include "AMReX_EB2_IF_Plane.H"
 #include "AMReX_EB2_IF_Union.H"
@@ -17,6 +18,71 @@
 #include "ERF_EBIFBuildings.H"
 
 using namespace amrex;
+
+namespace {
+
+/**
+ * GPU-compatible implicit function representing the union of up to 16 solid
+ * axis-aligned cylinders (>0 inside solid body, <0 in exterior fluid).
+ */
+struct CylinderArrayIF : amrex::GPUable
+{
+    static constexpr int max_cylinders = 16;
+
+    int n_cyl = 0;
+    int direction = 2;
+    amrex::Real height = amrex::Real(-1.0);
+    amrex::Real sign = amrex::Real(-1.0);
+    amrex::GpuArray<amrex::Real, max_cylinders> cx{};
+    amrex::GpuArray<amrex::Real, max_cylinders> cy{};
+    amrex::GpuArray<amrex::Real, max_cylinders> cz{};
+    amrex::GpuArray<amrex::Real, max_cylinders> radius{};
+
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real eval_one (int m, amrex::Real x, amrex::Real y, amrex::Real z) const noexcept
+    {
+        const amrex::Real dx = x - cx[m];
+        const amrex::Real dy = y - cy[m];
+        const amrex::Real dz = z - cz[m];
+        amrex::Real d2 = amrex::Real(0.0);
+        amrex::Real pdir = amrex::Real(0.0);
+        if (direction == 0) {
+            d2 = dy * dy + dz * dz;
+            pdir = dx;
+        } else if (direction == 1) {
+            d2 = dx * dx + dz * dz;
+            pdir = dy;
+        } else {
+            d2 = dx * dx + dy * dy;
+            pdir = dz;
+        }
+        d2 -= radius[m] * radius[m];
+        if (height < amrex::Real(0.0)) {
+            return d2 * sign;
+        }
+        const amrex::Real rtop =  pdir - amrex::Real(0.5) * height;
+        const amrex::Real rbot = -pdir - amrex::Real(0.5) * height;
+        return amrex::max(d2, amrex::max(rtop, rbot)) * sign;
+    }
+
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    amrex::Real operator() (AMREX_D_DECL(amrex::Real x, amrex::Real y, amrex::Real z)) const noexcept
+    {
+        amrex::Real val = eval_one(0, x, y, z);
+        for (int m = 1; m < n_cyl; ++m) {
+            val = amrex::max(val, eval_one(m, x, y, z));
+        }
+        return val;
+    }
+
+    [[nodiscard]] AMREX_FORCE_INLINE
+    amrex::Real operator() (const amrex::RealArray& p) const noexcept
+    {
+        return this->operator()(AMREX_D_DECL(p[0], p[1], p[2]));
+    }
+};
+
+} // namespace
 
 // Initialize embedded boundary geometries
 void
@@ -191,6 +257,86 @@ ERF::initializeEB ()
                             ngrow_for_eb, build_coarse_level_by_coarsening);
             } else {
                 EB2::Build(gshop, this->Geom(), ngrow_for_eb);
+            }
+#if USE_FC_FACTORY
+            if (use_native_fc_factories()) { EB2::BuildFC(); }
+#endif
+        } else if (geometry == "cylinder") {
+            auto ProbLoArr = geom[max_level].ProbLoArray();
+            auto ProbHiArr = geom[max_level].ProbHiArray();
+            const Real xcen = myhalf * (ProbLoArr[0] + ProbHiArr[0]);
+            const Real ycen = myhalf * (ProbLoArr[1] + ProbHiArr[1]);
+            const Real zcen = myhalf * (ProbLoArr[2] + ProbHiArr[2]);
+
+            Real cyl_radius = Real(0.15);
+            Real cyl_height = Real(-1.0); // negative => infinite along axis
+            int  cyl_dir    = 2;          // 0=x, 1=y, 2=z (vertical trunk)
+            bool cyl_inside = false;      // false => solid interior, fluid exterior
+            RealArray cyl_center = {xcen, ycen, zcen};
+
+            pp_eb2.queryAdd("cylinder_radius", cyl_radius);
+            pp_eb2.queryAdd("cylinder_height", cyl_height);
+            pp_eb2.queryAdd("cylinder_direction", cyl_dir);
+            pp_eb2.queryAdd("cylinder_has_fluid_inside", cyl_inside);
+            pp_eb2.queryAdd("cylinder_center", cyl_center);
+
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(cyl_dir >= 0 && cyl_dir < AMREX_SPACEDIM,
+                "eb2.cylinder_direction must be 0, 1, or 2");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(cyl_radius > zero,
+                "eb2.cylinder_radius must be positive");
+
+            const int n_cen_vals = pp_eb2.countval("cylinder_centers");
+            if (n_cen_vals > 0) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(n_cen_vals % AMREX_SPACEDIM == 0,
+                    "eb2.cylinder_centers must contain 3*(number of cylinders) coordinates");
+                const int n_cyl = n_cen_vals / AMREX_SPACEDIM;
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(n_cyl <= CylinderArrayIF::max_cylinders,
+                    "eb2.cylinder_centers supports at most 16 cylinders");
+
+                Vector<Real> centers_flat(n_cen_vals);
+                pp_eb2.getarr("cylinder_centers", centers_flat, 0, n_cen_vals);
+
+                Vector<Real> radii_vec(n_cyl, cyl_radius);
+                const int n_rad = pp_eb2.countval("cylinder_radii");
+                if (n_rad > 0) {
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(n_rad == n_cyl,
+                        "eb2.cylinder_radii must match number of cylinders in eb2.cylinder_centers");
+                    pp_eb2.getarr("cylinder_radii", radii_vec, 0, n_cyl);
+                }
+
+                CylinderArrayIF implicit_fun;
+                implicit_fun.n_cyl = n_cyl;
+                implicit_fun.direction = cyl_dir;
+                implicit_fun.height = cyl_height;
+                implicit_fun.sign = cyl_inside ? Real(1.0) : Real(-1.0);
+                for (int m = 0; m < n_cyl; ++m) {
+                    implicit_fun.cx[m] = centers_flat[3*m + 0];
+                    implicit_fun.cy[m] = centers_flat[3*m + 1];
+                    implicit_fun.cz[m] = centers_flat[3*m + 2];
+                    implicit_fun.radius[m] = radii_vec[m];
+                }
+
+                Print() << "Building EB multi-cylinder geometry (" << n_cyl
+                        << " cylinders, axis=" << cyl_dir << ")\n";
+                auto gshop = EB2::makeShop(implicit_fun);
+                if (build_eb_for_multigrid) {
+                    EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                               ngrow_for_eb, build_coarse_level_by_coarsening);
+                } else {
+                    EB2::Build(gshop, this->Geom(), ngrow_for_eb);
+                }
+            } else {
+                Print() << "Building EB cylinder geometry: radius=" << cyl_radius
+                        << " center=(" << cyl_center[0] << ", " << cyl_center[1] << ", " << cyl_center[2]
+                        << ") dir=" << cyl_dir << " height=" << cyl_height << "\n";
+                EB2::CylinderIF implicit_fun(cyl_radius, cyl_height, cyl_dir, cyl_center, cyl_inside);
+                auto gshop = EB2::makeShop(implicit_fun);
+                if (build_eb_for_multigrid) {
+                    EB2::Build(gshop, geom[max_level], max_level, max_coarsening_level,
+                               ngrow_for_eb, build_coarse_level_by_coarsening);
+                } else {
+                    EB2::Build(gshop, this->Geom(), ngrow_for_eb);
+                }
             }
 #if USE_FC_FACTORY
             if (use_native_fc_factories()) { EB2::BuildFC(); }

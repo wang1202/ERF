@@ -398,6 +398,25 @@ struct LineSampler
         m_name = log_names;
         m_varnames = {"conserved"};
 
+        amrex::ParmParse pp("erf");
+        if (pp.countval("sample_point_vars") > 0) {
+            m_varnames.clear();
+            amrex::Vector<std::string> requested_vars;
+            pp.queryarr("sample_point_vars", requested_vars);
+            for (const auto& name : line_sampling_var_order()) {
+                if (containerHasElement(requested_vars, name)) {
+                    m_varnames.push_back(name);
+                }
+            }
+            if (m_varnames.empty()) {
+                amrex::Abort("erf.sample_point_vars contained no recognized sampling variable names");
+            }
+            m_log_precision = 12;
+            m_log_write_header = true;
+        }
+        pp.query("sample_point_precision", m_log_precision);
+        pp.query("sample_point_header", m_log_write_header);
+
         open_logs(log_names);
     }
 
@@ -411,7 +430,8 @@ struct LineSampler
             m_logstream.resize(nline);
             for (int iline(0); iline<nline; ++iline) {
                 m_logstream[iline] = std::make_unique<std::fstream>();
-                m_logstream[iline]->open(log_names[iline].c_str(),std::ios::out|std::ios::app);
+                m_logstream[iline]->open(log_names[iline].c_str(),
+                                         std::ios::out | std::ios::app | std::ios::ate);
                 if (!m_logstream[iline]->good()) {
                     amrex::FileOpenFailed(log_names[iline]);
                 }
@@ -426,7 +446,7 @@ struct LineSampler
     {
         static const amrex::Vector<std::string> order = {
             "conserved", "z", "volfrac", "density", "x_velocity", "y_velocity", "z_velocity", "magvel", "theta",
-            "qv", "qc", "pressure", "sgs_tke",
+            "scalar", "qv", "qc", "pressure", "sgs_tke",
             "sgs_tau11", "sgs_tau12", "sgs_tau13", "sgs_tau22", "sgs_tau23", "sgs_tau33", "sgs_hfx3"};
         return order;
     }
@@ -1345,6 +1365,25 @@ struct LineSampler
                 mf_comp += 1;
             }
 
+            if (containerHasElement(m_varnames, "scalar")) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(vars_new[ilev][Vars::cons].nComp() > RhoScalar_comp,
+                    "scalar sampling requested but RhoScalar_comp not present in state");
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+                for (amrex::MFIter mfi(mf_cc_data, amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const amrex::Box& tbx = mfi.tilebox();
+                    auto const& dfab = mf_cc_data.array(mfi);
+                    auto const& cfab = vars_new[ilev][Vars::cons].array(mfi);
+
+                    amrex::ParallelFor(tbx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept
+                    {
+                        dfab(i,j,k,mf_comp) = cfab(i,j,k,RhoScalar_comp) / cfab(i,j,k,Rho_comp);
+                    });
+                }
+                mf_comp += 1;
+            }
+
             if (containerHasElement(m_varnames, "qv")) {
                 AMREX_ALWAYS_ASSERT_WITH_MESSAGE(vars_new[ilev][Vars::cons].nComp() > RhoQ1_comp,
                     "qv sampling requested but moisture components not present in state");
@@ -1563,12 +1602,12 @@ struct LineSampler
     void
     write_line_log (amrex::Vector<double>& time)
     {
-        // same as definitions in ERF.H
-        constexpr int datwidth = 14;
-        constexpr int datprecision = 6;
+        const int datprecision = m_log_precision;
+        const int datwidth     = std::max(14, datprecision + 8);
 
         int nline = static_cast<int>(m_ls_mf.size());
         int nvar  = static_cast<int>(m_varnames.size());
+        const bool need_hdr = m_log_write_header && !m_log_header_written;
         for (int iline(0); iline<nline; ++iline) {
             int dir = m_dir[iline];
             double m_time = time[m_lev[iline]];
@@ -1580,8 +1619,15 @@ struct LineSampler
             }
 
             if (amrex::ParallelDescriptor::IOProcessor()) {
-                std::ostream& fs = *m_logstream[iline];
+                std::fstream& fs = *m_logstream[iline];
                 if (fs.good()) {
+                    if (need_hdr && fs.tellp() == std::streampos(0)) {
+                        fs << "# time";
+                        for (int ivar(0); ivar<nvar; ++ivar) {
+                            fs << " " << m_varnames[ivar];
+                        }
+                        fs << "\n";
+                    }
                     fs << std::setw(datwidth) << std::setprecision(datprecision) << m_time;
                     for (const auto& vec : vecs) {
                         for (const auto& val : vec) {
@@ -1592,6 +1638,7 @@ struct LineSampler
                 }
             }
         }
+        if (need_hdr) { m_log_header_written = true; }
     }
 
     void
@@ -1707,6 +1754,9 @@ struct LineSampler
     amrex::Real m_covered_value{sampling_covered_value()}; // erf.sampling_covered_value
     int  m_max_level{-1};  // finest level to sample; -1 for all
     int  m_ncons{-1};      // components "conserved" expands into; -1 until the first sample
+    int  m_log_precision{6};
+    bool m_log_write_header{false};
+    bool m_log_header_written{false};
     amrex::Vector<std::string> m_varnames {"magvel","theta"};
     amrex::Vector<std::unique_ptr<std::fstream> > m_datastream;
     amrex::Vector<std::unique_ptr<std::fstream> > m_logstream;

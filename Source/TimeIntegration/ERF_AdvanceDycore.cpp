@@ -13,6 +13,7 @@
 #include <ERF_EBRedistribute.H>
 #include <ERF_PlaneAverage.H>
 #include <ERF_CanopyBiophysics.H>
+#include <ERF_EBScalarSources.H>
 #include <ERF_SBMOwnership.H>
 #include "Microphysics/SBM/ERF_SBMTransport.H"
 
