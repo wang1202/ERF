@@ -1,9 +1,9 @@
 #!/bin/bash
 # ==============================================================================
-# Build ERF (CUDA + GPU-Aware MPI) on NERSC Perlmutter
-# Usage:
-#   cd /path/to/ERF
-#   bash Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
+# Build ERF (CUDA + GPU-Aware MPI) in ERF/MyBuild on NERSC Perlmutter
+# Usage (either from ERF root or from inside MyBuild):
+#   mkdir -p MyBuild && cd MyBuild
+#   bash ../Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
 # ==============================================================================
 set -euo pipefail
 
@@ -21,12 +21,9 @@ module load cmake cray-mpich cray-libsci
 
 export MPICH_GPU_SUPPORT_ENABLED=1
 
-BUILD_DIR="${ERF_ROOT}/build_perlmutter"
+BUILD_DIR="${BUILD_DIR:-${ERF_ROOT}/MyBuild}"
 mkdir -p "${BUILD_DIR}"
 cd "${BUILD_DIR}"
-
-# Clean Cray compiler wrapper link flags for CUDA nvcc host-link compatibility
-CRAY_LIBS_CLEAN=$(CC --cray-print-opts=libs | sed 's/-Wl,--as-needed,//g; s/,--no-as-needed//g; s/,-l/ -l/g')
 
 cmake -DCMAKE_BUILD_TYPE:STRING=Release \
       -DCMAKE_C_COMPILER=cc \

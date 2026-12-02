@@ -18,10 +18,11 @@
 # Before submitting:
 #   1. Replace YOUR_NERSC_ACCOUNT_g above with your Perlmutter GPU project
 #      (e.g., m4106_g or your DOE/ARM allocation ending in _g).
-#   2. Build ERF once on a login node:
-#        bash Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
-#   3. Submit from anywhere (the script stages into $PSCRATCH automatically):
-#        sbatch Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh
+#   2. Build ERF once in ERF/MyBuild on a login node:
+#        mkdir -p MyBuild && cd MyBuild
+#        bash ../Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
+#   3. Submit from ERF/, ERF/MyBuild/, or CASE_DIR (stages into $PSCRATCH automatically):
+#        sbatch ../Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh
 # ==============================================================================
 
 set -euo pipefail
@@ -35,20 +36,22 @@ export MPICH_GPU_SUPPORT_ENABLED=1
 export MPICH_OFI_NIC_POLICY=GPU
 export SLURM_CPU_BIND="cores"
 
-# Locate ERF root relative to where job.sh lives (or override ERF_HOME)
+# Locate ERF root whether submitted from ERF/, ERF/MyBuild/, or CASE_DIR
 SUBMIT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 if [[ -z "${ERF_HOME:-}" ]]; then
-    if [[ -x "${SUBMIT_DIR}/build_perlmutter/Exec/erf_exec" ]]; then
+    if [[ -x "${SUBMIT_DIR}/MyBuild/Exec/erf_exec" ]]; then
         ERF_HOME="${SUBMIT_DIR}"
-    elif [[ -x "${SUBMIT_DIR}/../../../build_perlmutter/Exec/erf_exec" ]]; then
+    elif [[ -x "${SUBMIT_DIR}/Exec/erf_exec" && -d "${SUBMIT_DIR}/../Exec/CanonicalTests/EB_CylinderTrunkWake" ]]; then
+        ERF_HOME="$(cd "${SUBMIT_DIR}/.." && pwd)"
+    elif [[ -x "${SUBMIT_DIR}/../../../MyBuild/Exec/erf_exec" ]]; then
         ERF_HOME="$(cd "${SUBMIT_DIR}/../../.." && pwd)"
     else
-        echo "ERROR: Set ERF_HOME=/path/to/ERF before running sbatch, or submit from ERF root."
+        echo "ERROR: Could not find MyBuild/Exec/erf_exec. Build in ERF/MyBuild first or set ERF_HOME=/path/to/ERF."
         exit 1
     fi
 fi
 
-ERF_EXEC="${ERF_HOME}/build_perlmutter/Exec/erf_exec"
+ERF_EXEC="${ERF_EXEC:-${ERF_HOME}/MyBuild/Exec/erf_exec}"
 CASE_DIR="${ERF_HOME}/Exec/CanonicalTests/EB_CylinderTrunkWake"
 INPUT_DECK="${INPUT_DECK:-${CASE_DIR}/inputs}"
 

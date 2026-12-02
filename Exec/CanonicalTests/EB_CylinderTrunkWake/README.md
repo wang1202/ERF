@@ -14,15 +14,16 @@ This case tests and proves biophysical scalar-wake spectral selectivity around a
 ```bash
 git clone -b feature/eb-cylinder-trunk-wake https://github.com/wang1202/ERF.git
 cd ERF
-bash Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
+mkdir -p MyBuild && cd MyBuild
+bash ../Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
 ```
 
 ## 2. Submit Batch Job on Perlmutter
 
-Edit `#SBATCH --account=YOUR_NERSC_ACCOUNT_g` at the top of `Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh`, then submit:
+Edit `#SBATCH --account=YOUR_NERSC_ACCOUNT_g` at the top of `Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh`, then submit (either from `MyBuild` or from `ERF`):
 
 ```bash
-sbatch Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh
+sbatch ../Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh
 ```
 
 The script automatically stages `erf_exec`, `inputs`, and `analyze_trunk_wake_spectra.py` into `$PSCRATCH/ERF_CylinderTrunkWake` and resumes from the latest `chk*` checkpoint if resubmitted.
