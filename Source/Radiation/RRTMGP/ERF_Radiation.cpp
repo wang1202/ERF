@@ -18,6 +18,7 @@
 #include "ERF_Constants.H"
 #include <sstream>
 
+#include "ERF_MorrisonEffectiveRadius.H"
 #include "ERF_NCInterface.H"
 #include "ERF_Radiation.H"
 #include "ERF_RRTMGP_SurfaceTemperature.H"
@@ -137,6 +138,25 @@ Radiation::Radiation (const int& lev,
 
     // Do MCICA subcolumn sampling
     pp.queryAdd("rad_do_subcol_sampling", m_do_subcol_sampling);
+
+    // Optional Morrison droplet effective radius coupling (Twomey effect)
+    bool rad_morrison_reffc = false;
+    Real morrison_ndcnst = Real(250.0);
+    pp.queryAdd("rad_morrison_reffc", rad_morrison_reffc);
+    pp.queryAdd("morrison_ndcnst", morrison_ndcnst);
+    if (rad_morrison_reffc) {
+        if (sc.moisture_type != MoistureType::Morrison &&
+            sc.moisture_type != MoistureType::Morrison_NoIce) {
+            amrex::Abort("erf.rad_morrison_reffc = true requires erf.moisture_model = Morrison or Morrison_NoIce.");
+        }
+        if (!std::isfinite(morrison_ndcnst) || morrison_ndcnst <= Real(0.0)) {
+            amrex::Abort("erf.morrison_ndcnst must be finite and positive when erf.rad_morrison_reffc = true.");
+        }
+        if (lev == 0) {
+            Print() << "RRTMGP Morrison droplet effective radius coupling: enabled (morrison_ndcnst = "
+                    << morrison_ndcnst << " cm^-3)\n";
+        }
+    }
 
     // Determine orbital year. If orbital_year is negative, use current year
     // from timestamp for orbital year; if non-negative, use provided orbital year
@@ -625,6 +645,13 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
     Real cons_lon = m_lon_cons;
     Real rad_t_sfc = m_rad_t_sfc;
     Real rdOcp = m_rdOcp;
+    bool rad_morrison_reffc = false;
+    Real morrison_ndcnst    = Real(250.0);
+    {
+        ParmParse pp("erf");
+        pp.query("rad_morrison_reffc", rad_morrison_reffc);
+        pp.query("morrison_ndcnst", morrison_ndcnst);
+    }
 
     for (MFIter mfi(*m_cons_in); mfi.isValid(); ++mfi) {
         const auto& vbx  = mfi.validbox();
@@ -692,7 +719,14 @@ Radiation::mf_to_kokkos_buffers (iMultiFab* lmask,
 
             // NOTE: These would be populated from P3 (we use the constants in p3_main_impl.hpp)
             // NOTE: These are in units of micron!
-            eff_radius_qc_tab(icol,ilay) = (qc>Real(0.)) ? Real(10.0) : Real(0.);
+            if (qc > Real(0.)) {
+                eff_radius_qc_tab(icol,ilay) = rad_morrison_reffc
+                    ? morrison_droplet_effective_radius_um(qc, r, p_lay_tab(icol,ilay),
+                                                           t_lay_tab(icol,ilay), morrison_ndcnst)
+                    : Real(10.0);
+            } else {
+                eff_radius_qc_tab(icol,ilay) = Real(0.);
+            }
             eff_radius_qi_tab(icol,ilay) = (qi>Real(0.)) ? Real(25.0) : Real(0.);
 
             // Buffers on z-faces (nlay+1)

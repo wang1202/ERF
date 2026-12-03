@@ -2,6 +2,9 @@
  * \file ERF_Plotfile2DCloudOptics.cpp
  */
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_EOS.H"
+#include "ERF_IndexDefines.H"
+#include "ERF_MorrisonEffectiveRadius.H"
 #include "ERF_PlanarBoundary.H"
 #include "ERF_TileNoZ.H"
 
@@ -41,10 +44,34 @@ cloud_optics_parameter_error (const CloudOpticsParameters& parameters)
     return {};
 }
 
+namespace {
+struct MorrisonCloudOpticsConfig {
+    bool enabled = false;
+    Real ndcnst = Real(250.0);
+};
+
+MorrisonCloudOpticsConfig
+query_morrison_cloud_optics ()
+{
+    MorrisonCloudOpticsConfig cfg;
+    ParmParse pp_erf("erf");
+    pp_erf.query("rad_morrison_reffc", cfg.enabled);
+    pp_erf.query("morrison_ndcnst", cfg.ndcnst);
+    ParmParse pp("erf.plot2d.cloud_optics");
+    pp.query("morrison_reffc", cfg.enabled);
+    if (cfg.enabled && (!std::isfinite(cfg.ndcnst) || cfg.ndcnst <= zero)) {
+        Abort("erf.morrison_ndcnst must be finite and positive when "
+              "Morrison cloud-optics effective radius is enabled");
+    }
+    return cfg;
+}
+} // namespace
+
 CloudOpticsParameters
 parse_cloud_optics_parameters ()
 {
     CloudOpticsParameters parameters;
+    (void)query_morrison_cloud_optics();
     ParmParse pp("erf.plot2d.cloud_optics");
     // Literal keys, in coefficient_keys order, so that the inputs schema sees each one
     pp.query("kext_qc", parameters.kext[0]);
@@ -63,13 +90,18 @@ parse_cloud_optics_parameters ()
 void
 print_cloud_optics_parameters (const CloudOpticsParameters& parameters)
 {
+    const auto morr_cfg = query_morrison_cloud_optics();
     amrex::Print output;
     output.SetPrecision(std::numeric_limits<Real>::max_digits10);
     output << "Plot2D cloud optics: illustrative kext [m^2/kg]";
     for (int n = 0; n < 5; ++n) {
         output << " " << coefficient_keys[n] << "=" << parameters.kext[n];
     }
-    output << " reflectance_scale=" << parameters.reflectance_scale << "\n";
+    output << " reflectance_scale=" << parameters.reflectance_scale;
+    if (morr_cfg.enabled) {
+        output << " morrison_reffc=true(ndcnst=" << morr_cfg.ndcnst << ")";
+    }
+    output << "\n";
 }
 
 bool
@@ -122,6 +154,10 @@ fill_cloud_optics (MultiFab& dst,
     tau.setVal(zero);
     const bool use_metric = SolverChoice::mesh_type != MeshType::ConstantDz;
     const auto coefficients = parameters.kext;
+    const auto morr_cfg = query_morrison_cloud_optics();
+    const bool use_morrison_reffc = morr_cfg.enabled && (indices.qc >= 0);
+    const Real morrison_ndcnst = morr_cfg.ndcnst;
+    const int qv_comp = indices.qv;
     const Real invalid = std::numeric_limits<Real>::quiet_NaN();
 
     // Match water paths: columns must stay inside one host tile. GPU atomics
@@ -146,8 +182,30 @@ fill_cloud_optics (MultiFab& dst,
                                     weighted_mass = invalid;
                                     break;
                                 }
-                                weighted_mass += coefficients[n] *
-                                                 amrex::max(Real(zero), mass);
+                                const Real clipped_mass = amrex::max(Real(zero), mass);
+                                Real kext_n = coefficients[n];
+                                if (n == 0 && use_morrison_reffc && clipped_mass > zero) {
+                                    const Real rho = src(i, j, k, Rho_comp);
+                                    const Real rt  = src(i, j, k, RhoTheta_comp);
+                                    if (!Math::isfinite(rho) || !Math::isfinite(rt) || rho <= zero) {
+                                        weighted_mass = invalid;
+                                        break;
+                                    }
+                                    const Real qv = (qv_comp >= 0)
+                                                        ? amrex::max(Real(zero), src(i, j, k, qv_comp) / rho)
+                                                        : Real(zero);
+                                    const Real qc   = clipped_mass / rho;
+                                    const Real p_pa = getPgivenRTh(rt, qv);
+                                    const Real t_k  = getTgivenRandRTh(rho, rt, qv);
+                                    const Real re_um = amrex::min(
+                                        Real(60.0),
+                                        amrex::max(
+                                            Real(2.5),
+                                            morrison_droplet_effective_radius_um(
+                                                qc, rho, p_pa, t_k, morrison_ndcnst)));
+                                    kext_n = Real(1500.0) / re_um;
+                                }
+                                weighted_mass += kext_n * clipped_mass;
                             }
                         }
                         if (use_metric) {
