@@ -3,6 +3,7 @@
  */
 #include "ERF.H"
 #include "ERF_Plotfile2DCatalog.H"
+#include "ERF_SurfaceMoisture.H"
 #include "ERF_Plotfile2DFill.H"
 #include "ERF_Plotfile2DMetadata.H"
 #include "ERF_Plotfile2DInterpolator.H"
@@ -18,6 +19,7 @@
 #include "ERF_PlanarBoundary.H"
 #include "ERF_SrcHeaders.H"
 #include "ERF_StormDiagnostics.H"
+#include "ERF_SurfacePressure.H"
 #include "ERF_SurfaceTemperature.H"
 #include "ERF_TerrainMetrics.H"
 #include "ERF_Utils.H"
@@ -529,16 +531,14 @@ ERF::FillPlot2DVars (int lev,
         }
     }
 
-    // The two-stream simplified surface energy balance carries its own
-    // prognostic surface state, distinct from the Noah-MP "t_sfc" above and
-    // from the surface layer's "t_surf".  Both accessors return nullptr
-    // unless the two-stream solver is active with seb_enable, in which case
-    // the component is filled with -999.
+    // The force-restore surface energy balance carries its own prognostic
+    // surface state, distinct from the Noah-MP "t_sfc" above and from the
+    // surface layer's "t_surf".  Its accessors return nullptr without the
+    // balance (ForceRestoreLand::active()); the component is then -999.
     if (containerHasElement(plot_var_names, "seb_t_sfc")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_t_sfc(lev)
-                                                                : nullptr,
+            force_restore_land.seb_t_sfc(lev),
             0, -999);
         mf_comp++;
     } // seb_t_sfc
@@ -546,8 +546,7 @@ ERF::FillPlot2DVars (int lev,
     if (containerHasElement(plot_var_names, "seb_q_sfc")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_q_sfc(lev)
-                                                                : nullptr,
+            force_restore_land.seb_q_sfc(lev),
             0, -999);
         mf_comp++;
     } // seb_q_sfc
@@ -558,8 +557,7 @@ ERF::FillPlot2DVars (int lev,
     if (containerHasElement(plot_var_names, "seb_hfx")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_hfx(lev)
-                                                                : nullptr,
+            force_restore_land.seb_hfx(lev),
             0, -999);
         mf_comp++;
     } // seb_hfx
@@ -567,8 +565,7 @@ ERF::FillPlot2DVars (int lev,
     if (containerHasElement(plot_var_names, "seb_lh")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_lh(lev)
-                                                                : nullptr,
+            force_restore_land.seb_lh(lev),
             0, -999);
         mf_comp++;
     } // seb_lh
@@ -580,8 +577,7 @@ ERF::FillPlot2DVars (int lev,
     if (containerHasElement(plot_var_names, "seb_sw_net")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_sw_net(lev)
-                                                                : nullptr,
+            force_restore_land.seb_sw_net(lev),
             0, -999);
         mf_comp++;
     } // seb_sw_net
@@ -602,8 +598,7 @@ ERF::FillPlot2DVars (int lev,
     if (containerHasElement(plot_var_names, "seb_lw_net")) {
         plotfile2d::fill_component_from_klevel_or_value(
             mf_dst, mf_comp,
-            (solverChoice.rad_type == RadiationType::TwoStream) ? two_stream_rad.seb_lw_net(lev)
-                                                                : nullptr,
+            force_restore_land.seb_lw_net(lev),
             0, -999);
         mf_comp++;
     } // seb_lw_net
@@ -622,15 +617,19 @@ ERF::FillPlot2DVars (int lev,
     // the state does not exist (the deep state is the constant default unless
     // erf.radiation.seb_deep_prognostic_enable; the hydrology fields need it on).
     {
-        const bool ts = solverChoice.rad_type == RadiationType::TwoStream;
-        const MultiFab* totals = ts ? two_stream_rad.hydrology_totals(lev) : nullptr;
+        const MultiFab* totals = force_restore_land.hydrology_totals(lev);
         // The snow layer (ERF_ForceRestoreSnow.H): -999 without erf.radiation.seb_snow_enable.
-        const MultiFab* snow_swe = ts ? two_stream_rad.snow_swe(lev) : nullptr;
-        const MultiFab* snow_totals = ts ? two_stream_rad.snow_totals(lev) : nullptr;
+        const MultiFab* snow_swe = force_restore_land.snow_swe(lev);
+        const MultiFab* snow_totals = force_restore_land.snow_totals(lev);
+        // The surface moisture of the balance (erf.radiation.seb_surface_layer_uses_moisture),
+        // as last handed to the surface layer.
+        const MultiFab* moisture = force_restore_land.seb_surface_moisture_field(lev);
         const struct { const char* name; const MultiFab* src; int comp; } hydro_vars[] = {
-            {"seb_t_deep",         ts ? two_stream_rad.seb_t_deep(lev) : nullptr, 0},
-            {"seb_q_deep",         ts ? two_stream_rad.seb_q_deep(lev) : nullptr, 0},
-            {"seb_rain_rate",      ts ? two_stream_rad.hydrology_rain_rate(lev) : nullptr, 0},
+            {"seb_t_deep",         force_restore_land.seb_t_deep(lev), 0},
+            {"seb_q_deep",         force_restore_land.seb_q_deep(lev), 0},
+            {"seb_albedo",         force_restore_land.seb_albedo(lev), 0},
+            {"seb_emissivity",     force_restore_land.seb_emissivity(lev), 0},
+            {"seb_rain_rate",      force_restore_land.hydrology_rain_rate(lev), 0},
             {"seb_rain_total",     totals, ForceRestoreHydrology::Rain},
             {"seb_runoff_total",   totals, ForceRestoreHydrology::Runoff},
             {"seb_drainage_total", totals, ForceRestoreHydrology::Drainage},
@@ -639,6 +638,12 @@ ERF::FillPlot2DVars (int lev,
             {"seb_snowfall_total", snow_totals, ForceRestoreSnow::Snowfall},
             {"seb_snow_sublimation_total", snow_totals, ForceRestoreSnow::Sublimation},
             {"seb_snow_melt_total", snow_totals, ForceRestoreSnow::Melt},
+            {"seb_soil_factor", moisture, erf_surface_moisture::SoilFactor},
+            {"seb_veg_fraction", moisture, erf_surface_moisture::VegetationFraction},
+            {"seb_canopy_resistance", moisture, erf_surface_moisture::CanopyResistanceWithoutVPD},
+            {"seb_soil_resistance", moisture, erf_surface_moisture::SoilResistance},
+            {"seb_ground_rh", moisture, erf_surface_moisture::GroundRelativeHumidity},
+            {"seb_canopy_hs", moisture, erf_surface_moisture::VaporDeficitParameter},
         };
         for (const auto& v : hydro_vars) {
             if (containerHasElement(plot_var_names, v.name)) {
@@ -666,31 +671,12 @@ ERF::FillPlot2DVars (int lev,
         // The pressure at the ground, as WRF's PSFC: the lowest cell's pressure plus
         //    rho g times the height of that cell's center above the ground, the same
         //    surface pressure the radiation and surface layer use
-        bool moist = (solverChoice.moisture_type != MoistureType::None);
-        const Real dz = geom[lev].CellSize(2);
-        const MultiFab* cons_ground = at_ground(&vars_new[lev][Vars::cons]);
-        const MultiFab* z_ground    = at_ground(z_phys_nd[lev].get());
-#ifdef _OPENMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
-        for ( MFIter mfi(mf_dst,TilingIfNotGPU()); mfi.isValid(); ++mfi)
-        {
-            const Box& bx = mfi.tilebox();
-            const auto& derdat   = mf_dst.array(mfi);
-            const auto& cons_arr = cons_ground->const_array(mfi);
-            const auto& z_arr    = (z_ground) ? z_ground->const_array(mfi)
-                                              : Array4<const Real>{};
-            const auto& zsfc_arr = (z_ground) ? z_sfc_nd[lev]->const_array(mfi)
-                                              : Array4<const Real>{};
-            ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-                const Real rho = cons_arr(i,j,klo,Rho_comp);
-                const Real qv  = (moist) ? cons_arr(i,j,klo,RhoQ1_comp)/rho : zero;
-                const Real z_cc_agl = (z_arr) ? Compute_Zrel_AtCellCenter(i,j,klo,zsfc_arr,z_arr)
-                                              : myhalf*dz;
-                derdat(i, j, k, mf_comp) = erf_surface_temperature::pressure_at_surface(
-                    rho, cons_arr(i,j,klo,RhoTheta_comp), qv, z_cc_agl);
-            });
-        }
+        //    (fill_surface_pressure, also the flood coupling's surface pressure)
+        const bool moist = (solverChoice.moisture_type != MoistureType::None);
+        const MultiFab* z_ground = at_ground(z_phys_nd[lev].get());
+        fill_surface_pressure(mf_dst, mf_comp, *at_ground(&vars_new[lev][Vars::cons]),
+                              z_ground, (z_ground) ? z_sfc_nd[lev].get() : nullptr,
+                              moist, geom[lev].CellSize(2), klo);
         mf_comp++;
     } // surf_pres
 

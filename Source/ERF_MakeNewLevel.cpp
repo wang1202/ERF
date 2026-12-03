@@ -419,6 +419,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
         // With erf.radiation.seb_init_t_deep_from_file the same for the deep temperature,
         // from the file's TMN.
         init_seb_t_deep_from_file(lev);
+        // With erf.radiation.seb_init_soil_moisture_from_file the same for the surface and
+        // deep soil water, from the layer means of the file's SMOIS.
+        init_seb_soil_moisture_from_file(lev);
     }
 
     // Initialize the non-cons auxiliary tracer only after the host atmospheric
@@ -447,6 +450,9 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
                 lev, *detJ_cc[lev], *mapfac[lev][MapFacType::m_x],
                 *mapfac[lev][MapFacType::m_y], measure_diagnostic)) {
             amrex::Abort("SBM M3 static mapped measure: " + measure_diagnostic);
+        }
+        if (!sbm_transport->admit_terrain_geometry(lev, *z_phys_nd[lev], measure_diagnostic)) {
+            amrex::Abort(measure_diagnostic);
         }
     }
 
@@ -971,6 +977,11 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     // the same order.
     fill_seb_from_coarse(lev);
 
+    // define_level also wrote the one albedo and emissivity of the inputs; with
+    // erf.radiation.seb_albedo_from_file or seb_emissivity_from_file the level holds the
+    // file's fields again from here, which remake above has put on these grids.
+    apply_seb_surface_maps(lev);
+
     // ********************************************************************************************
     // Initialize the integrator class
     // ********************************************************************************************
@@ -1076,6 +1087,9 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
                                                             sst_lev[lev], tsk_lev[lev], lmask_lev[lev], &mapfac[lev]);
         }
     }
+    // The land roughness of each column from its land-use category (land_type_lev, just
+    // filled from the level below): make_SurfaceLayer_at_level has set one z0.
+    apply_seb_roughness_map(lev);
 
     // ********************************************************************************************
     // The RANS wall distance on the new grids: init_stuff reset it to bogus_large_value
@@ -1217,10 +1231,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // was lifted -- before that a level carrying this state could never be regridded.)
     //
     // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and running totals
-    // (TwoStreamRadiation::seb_prognostic_fields).
+    // (ForceRestoreLand::seb_prognostic_fields).
     Vector<std::unique_ptr<MultiFab>> old_seb;
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         auto keep = [] (MultiFab* src) -> std::unique_ptr<MultiFab> {
             if (!src) { return nullptr; }
@@ -1229,7 +1242,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             MultiFab::Copy(*dst, *src, 0, 0, src->nComp(), src->nGrowVect());
             return dst;
         };
-        for (MultiFab* f : two_stream_rad.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
+        for (MultiFab* f : force_restore_land.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
     }
 
     // The EB factories of the new grids, which init_stuff defines the state with: built here,
@@ -1320,12 +1333,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // pre-regrid fields never covered -- start from the coarse surface rather than from
     // the scalar default, then copy the retained values on top wherever we still have them.
     //
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         if (lev > 0) { fill_seb_from_coarse(lev); }
 
-        const Vector<MultiFab*> new_seb = two_stream_rad.seb_prognostic_fields(lev);
+        const Vector<MultiFab*> new_seb = force_restore_land.seb_prognostic_fields(lev);
         AMREX_ALWAYS_ASSERT(new_seb.size() == old_seb.size());
         for (int i = 0; i < new_seb.size(); i++) {
             if (!new_seb[i] || !old_seb[i]) { continue; }
@@ -1521,6 +1533,12 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     //    swapped its base state in above, before its fill)
     if (lev == 0) { std::swap(temp_base_state, base_state[lev]); }
 
+    // update_terrain_arrays remade z_phys_cc from the nodes; a nested base state (copied above)
+    //    needs the heights that hold it in balance, which its rebuild places
+    if (lev == 0 && nested_base_state(lev)) {
+        build_nested_base_state(lev, base_state[lev]);
+    }
+
     // ********************************************************************************************
     // Copy from new into old just in case
     // ********************************************************************************************
@@ -1648,6 +1666,10 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     wrf_surface_fields.remake(lev, ba2d[lev], dm, geom[lev].periodicity(),
                               (lev > 0) ? refRatio(lev-1) : IntVect(1),
                               !has_own_init_file(lev), verbose);
+    // define_level (inside init_stuff) wrote the one albedo and emissivity of the inputs on
+    // the new grids; with erf.radiation.seb_albedo_from_file or seb_emissivity_from_file
+    // the level holds the file's fields again from here.
+    apply_seb_surface_maps(lev);
     if (lat_m[lev]) {
         lat_m[lev].reset();
     }
@@ -1743,8 +1765,10 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
         Abort("Regridding level " + std::to_string(lev) + " would rebuild its Noah-MP land "
               "state: the level runs the land model on a setup file of its own, and "
               "NoahmpIO_type redistribution onto new grids is not implemented. Keep that "
-              "level's grids fixed (a refinement box that does not move, or erf.regrid_int "
-              "< 0), or drop its setup file so it takes its land state from level 0.");
+              "level's grids fixed (a refinement box that does not move, erf.regrid_int "
+              "< 0, and no erf.nc_init_file_<lev> entry at that level or below that starts "
+              "after the run, which regrids when it starts), or drop its setup file so it "
+              "takes its land state from level 0.");
     }
 
     // Rebuild SLM arrays after the atmospheric arrays have been remade. The SLM transfer
@@ -1830,6 +1854,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             }
         }
     }
+    // The land roughness of each column from its land-use category (land_type_lev, carried
+    // over from the old grids and the level below): make_SurfaceLayer_at_level has set one z0.
+    apply_seb_roughness_map(lev);
 
     // ********************************************************************************************
     // The RANS wall distance on the new grids: init_stuff reset it to bogus_large_value

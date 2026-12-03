@@ -31,10 +31,6 @@
 
 using namespace amrex;
 
-#ifdef ERF_USE_NETCDF
-double read_start_time_from_wrfinput (int lev, const std::string& fname);
-#endif
-
 namespace
 {
 
@@ -128,7 +124,8 @@ ERF::WriteCheckpointFile () const
             schema << erf_sbm::restart_schema(sbm_state_manager->layout(),
                                               boundaries.identity(),
                                               erf_sbm::particle_mixing_schema(
-                                                  sbm_transport->particle_mixing(), boundaries));
+                                                  sbm_transport->particle_mixing(), boundaries,
+                                                  sbm_transport->mixing_mesh()));
             if (!schema.good()) FileOpenFailed(schema_file);
             if (!boundaries.all_periodic()) {
                 const std::string ledger_file = checkpointname + "/SBM_BoundaryLedger";
@@ -534,9 +531,9 @@ ERF::WriteCheckpointFile () const
         }
 #endif
 
-        // Two-stream radiation: the force-restore surface state
-        if (solverChoice.rad_type == RadiationType::TwoStream) {
-            two_stream_rad.write_checkpoint(lev, checkpointname);
+        // The force-restore ground of the surface energy balance
+        if (force_restore_land.active()) {
+            force_restore_land.write_checkpoint(lev, checkpointname);
         }
 
         // Write the LSM data
@@ -845,6 +842,10 @@ ERF::WriteCheckpointFile () const
     }
 #endif
 
+    // The impulse of the last momentum reflux, which the next coarse step gives
+    // (erf.momentum_reflux, ERF_MomentumReflux.cpp)
+    write_momentum_reflux_checkpoint(checkpointname);
+
     if (m_SurfaceModel) {
         m_SurfaceModel->WriteCheckpoint(checkpointname);
     }
@@ -1102,19 +1103,22 @@ ERF::convert_legacy_surface_temperature (
             has_own_init_file(lev) ? static_cast<int>(nc_init_file[lev].size()) : 0;
 
         // Whether an init file after the first, of a finer level that reads its own, had
-        // started by the time of the checkpoint, timed as ErrorEst times it, from the first
-        // init file of the coarser level: without one, it may have
+        // started by the time of the checkpoint, as the binary that wrote the checkpoint timed
+        // it: ErrorEst then measured it from the first init file of the coarser level, not from
+        // level 0 as it does now, which differs for a level of 2 or more whose parent started
+        // late. Without the coarser level's file, it may have
         bool later_init_file_started = false;
         std::string started_file;
         if (lev > 0 && num_own_init_files > 1 && (nc_low_file.empty() || has_own_low_file(lev))) {
             later_init_file_started = true;
-            if (has_own_init_file(lev-1)) {
-                std::vector<double> start_times(num_own_init_files);
-                for (int i = 0; i < num_own_init_files; ++i) {
-                    start_times[i] = read_start_time_from_wrfinput(lev, nc_init_file[lev][i]);
-                }
-                const double coarser_start =
-                    read_start_time_from_wrfinput(lev-1, nc_init_file[lev-1][0]);
+            if (has_own_init_file(lev-1) &&
+                static_cast<int>(nc_init_file_start[lev].size()) == num_own_init_files &&
+                (lev-1 == 0 || !nc_init_file_start[lev-1].empty()))
+            {
+                // Both measured from the start of level 0 (set_nest_start_times)
+                const std::vector<double> start_times(nc_init_file_start[lev].begin(),
+                                                      nc_init_file_start[lev].end());
+                const double coarser_start = (lev-1 == 0) ? 0.0 : nc_init_file_start[lev-1][0];
                 const int started =
                     cst::first_started_later_init_file(start_times, coarser_start, t_new[lev-1]);
                 later_init_file_started = (started > 0);
@@ -1383,7 +1387,8 @@ ERF::ReadCheckpointFile ()
         if (!erf_sbm::restart_schema_matches(sbm_state_manager->layout(), persisted_schema,
                                              boundaries.identity(),
                                              erf_sbm::particle_mixing_schema(
-                                                 sbm_transport->particle_mixing(), boundaries))) {
+                                                 sbm_transport->particle_mixing(), boundaries,
+                                                 sbm_transport->mixing_mesh()))) {
             Abort("SBM restart schema does not exactly match the active spectral layout, "
                   "M3 transport, physical boundary identity and particle mixing");
         }
@@ -2111,6 +2116,13 @@ ERF::ReadCheckpointFile ()
                 0, 0, 1, ng, /*src_ghosts=*/true, erf_checkpoint::lateral_periodicity(geom[lev]));
             update_terrain_arrays(lev);
 
+            // update_terrain_arrays made z_phys_cc from the nodes; a nested base state needs the
+            //    heights that hold it in balance.  They are placed by rebuilding it, which gives
+            //    the base state the checkpoint holds (it depends only on the level's columns)
+            if (nested_base_state(lev)) {
+                build_nested_base_state(lev, base_state[lev]);
+            }
+
 #if 0
             if ( (solverChoice.init_type != InitType::WRFInput) && (solverChoice.init_type != InitType::Metgrid) ) {
                 check_mesh_type(lev);
@@ -2119,6 +2131,11 @@ ERF::ReadCheckpointFile ()
         } else {
             // z_phys_nd keeps the heights init_stuff gave it, but z_sfc_nd is made from it only here
             update_zsfc_nd(lev);
+
+            // As above, for a nested base state on a flat ConstantDz mesh
+            if (nested_base_state(lev)) {
+                build_nested_base_state(lev, base_state[lev]);
+            }
         }
 
         // Level creation may initially see placeholder metric fields. Rebuild
@@ -2134,6 +2151,9 @@ ERF::ReadCheckpointFile ()
                     lev, *detJ_cc[lev], *mapfac[lev][MapFacType::m_x],
                     *mapfac[lev][MapFacType::m_y], diagnostic)) {
                 amrex::Abort("SBM M3 restart mapped measure: " + diagnostic);
+            }
+            if (!sbm_transport->admit_terrain_geometry(lev, *z_phys_nd[lev], diagnostic)) {
+                amrex::Abort(diagnostic);
             }
         }
 
@@ -2253,11 +2273,11 @@ ERF::ReadCheckpointFile ()
             lsm.ReadCheckpoint(lev, restart_chkfile);
         }
 
-        // Two-stream radiation: the force-restore surface state
-        if (solverChoice.rad_type == RadiationType::TwoStream) {
+        // The force-restore ground of the surface energy balance
+        if (force_restore_land.active()) {
             // Its fields are planar: periodic laterally as the level is, never in z
-            two_stream_rad.read_checkpoint(lev, restart_chkfile,
-                                           erf_checkpoint::lateral_periodicity(geom[lev]));
+            force_restore_land.read_checkpoint(lev, restart_chkfile,
+                                               erf_checkpoint::lateral_periodicity(geom[lev]));
         }
 
         // Read the radiation heating rates
@@ -2541,6 +2561,12 @@ ERF::ReadCheckpointFile ()
         }
 #endif
     } // for lev
+
+    // The impulse of the last momentum reflux before the checkpoint, which the first coarse
+    // step of this run gives (erf.momentum_reflux, ERF_MomentumReflux.cpp)
+    for (int lev = 0; lev < finest_level; ++lev) {
+        read_momentum_reflux_checkpoint(lev);
+    }
 
     // The wrfinput land and soil fields that no land model takes: data of the initial time,
     // restored onto this run's grids. A checkpoint written before they were stored leaves

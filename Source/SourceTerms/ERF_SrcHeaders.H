@@ -32,21 +32,26 @@ void make_buoyancy (int level,
                     const eb_& ebfact,
                     const int anelastic);
 
+void fill_pressure_from_eos (const amrex::MultiFab& cons,
+                             amrex::MultiFab& p,
+                             int ngrow,
+                             bool use_moisture,
+                             int domain_klo);
+
 void make_gradp_pert (int level,
                       const SolverChoice& solverChoice,
                       const amrex::Geometry& geom,
                       amrex::Vector<amrex::MultiFab>& S_data,
                       const amrex::MultiFab& base_state,
                       const amrex::MultiFab& qt,
-                      const amrex::MultiFab& z_phys_nd,
                       const amrex::MultiFab& z_phys_cc,
                       amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac,
                       const eb_& ebfact,
                       amrex::Vector<amrex::MultiFab>& gradp);
 
-void compute_gradp (const amrex::MultiFab& p,
+void compute_gradp (int lev,
+                    const amrex::MultiFab& p,
                     const amrex::Geometry& geom,
-                    const amrex::MultiFab& z_phys_nd,
                     const amrex::MultiFab& z_phys_cc,
                     amrex::Vector<std::unique_ptr<amrex::MultiFab>>& mapfac,
                     const eb_& ebfact,
@@ -63,10 +68,11 @@ void compute_gradp_xy (const amrex::MultiFab& p,
 
 void compute_gradp_z (const amrex::MultiFab& p,
                       const amrex::Geometry& geom,
-                      const amrex::MultiFab& z_phys_nd,
+                      const amrex::MultiFab& z_phys_cc,
                       const eb_& ebfact,
                       amrex::Vector<amrex::MultiFab>& gradp,
-                      const SolverChoice& solverChoice);
+                      const SolverChoice& solverChoice,
+                      bool use_zcc);
 
 void compute_gradp_hse (const amrex::MultiFab& p,
                         const amrex::MultiFab& rhopert,
