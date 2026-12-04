@@ -473,10 +473,14 @@ With loss probability :math:`P=1-\exp(-k\Delta t)`, ``method = deterministic``
 multiplicity :math:`\xi`. ``stochastic`` (alias ``binomial``) approximates
 binomial thinning: a Poisson draw for :math:`\xi P<30`, otherwise a Gaussian
 with mean :math:`\xi P` and variance :math:`\xi P(1-P)`, bounded to
-:math:`[0,\xi]`. ``deactivate_on_depletion`` defaults to ``false``. If enabled
-and the remaining multiplicity falls below ``deactivate_threshold`` (default
-``1e-30`` real droplets), the residual is also counted as deposited and the
-super-droplet is removed, not recycled.
+:math:`[0,\xi]`. ``bernoulli`` (aliases ``deactivate``, ``whole_sd``) instead
+draws a uniform random number :math:`u\in[0,1)` per super-droplet and removes
+the entire super-droplet (deactivating and purging it from the particle
+container, not recycling it) when :math:`u<P`, leaving surviving super-droplets'
+multiplicities unchanged. ``deactivate_on_depletion`` defaults to ``false``. If
+enabled and the remaining multiplicity falls below ``deactivate_threshold``
+(default ``1e-30`` real droplets), the residual is also counted as deposited
+and the super-droplet is removed, not recycled.
 
 ``diag_interval`` sets the cadence for ``super_droplets_moisture_wall_loss.txt``.
 The default (100) samples steps 100, 200, and so on; ``0`` disables logging,

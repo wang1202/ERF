@@ -14,6 +14,7 @@ erf.les_type = None
 erf.moisture_model = SuperDroplets
 erf.timestepping_type = RK3_NoSubstepping
 erf.fixed_dt = 0.0001220703125   # 1/8192 s
+erf.fixed_dt_cfl_limit = false
 max_step = 6
 
 geometry.prob_lo = 0 0 0

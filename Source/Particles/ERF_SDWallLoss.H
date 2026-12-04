@@ -17,7 +17,7 @@ namespace sdwl {
 
 using amrex::Real;
 enum Model : int { SDWL_Constant, SDWL_Diffusion, SDWL_MeasuredRate };
-enum Method : int { SDWL_Deterministic, SDWL_Stochastic };
+enum Method : int { SDWL_Deterministic, SDWL_Stochastic, SDWL_Bernoulli };
 inline constexpr int SDWL_MAX_BINS = 64;
 inline constexpr int SDWL_MAX_PROFILE_POINTS = 64;
 inline constexpr Real SDWL_kB = Real(1.380649e-23); // J/K
@@ -142,6 +142,16 @@ T sd_wall_loss_stochastic_removed (T xi, T prob, const amrex::RandomEngine& engi
     const T draw = mean < 30 ? T(amrex::RandomPoisson(Real(mean), engine))
         : mean + std::sqrt(mean * (1-prob)) * T(amrex::RandomNormal(Real(0), Real(1), engine));
     return amrex::max(T(0), amrex::min(xi, draw));
+}
+
+//! Whole-super-droplet Bernoulli removal: remove the entire SD with probability prob.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool sd_wall_loss_bernoulli_remove (T prob, const amrex::RandomEngine& engine) noexcept
+{
+    if (prob <= 0) { return false; }
+    if (prob >= 1) { return true; }
+    return T(amrex::Random(engine)) < prob;
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

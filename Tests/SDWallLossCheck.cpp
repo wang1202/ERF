@@ -85,7 +85,7 @@ std::vector<Row> read_history (const fs::path& dir, int first, int last, int cad
 }
 
 enum class Model { Off, Constant, Measured, Periodic, MeasuredPeriodic, Diffusion, Stochastic,
-                   FaceControl, Settling, ReducedRoof, Threshold };
+                   Bernoulli, FaceControl, Settling, ReducedRoof, Threshold };
 
 Model model_for (const std::string& name)
 {
@@ -100,6 +100,7 @@ Model model_for (const std::string& name)
     if (name == "threshold") { return Model::Threshold; }
     if (name == "diffusion") { return Model::Diffusion; }
     if (name == "stochastic") { return Model::Stochastic; }
+    if (name == "bernoulli") { return Model::Bernoulli; }
     throw std::runtime_error("unknown model: " + name);
 }
 
@@ -111,7 +112,7 @@ double drop_mass (Model model) { return mixed_faces(model) ? 2.e-7 + 0.5e-12 : m
 Groups rates (Model model, int i, int j, int k)
 {
     if (model == Model::Off) { return {}; }
-    if (model == Model::Measured || model == Model::Stochastic) {
+    if (model == Model::Measured || model == Model::Stochastic || model == Model::Bernoulli) {
         // All cells, including the center. Chamber wall areas are 8:4:4.
         return {512., 256., 256.};
     }
@@ -201,7 +202,10 @@ void check_step (Model model, int step, const Snapshot& now, const Snapshot* bef
                 };
                 const double surviving = population(step);
                 const double n = now.n[c];
-                if (model != Model::Stochastic || step == 0) {
+                if (model == Model::Bernoulli && step > 0) {
+                    require(before && (n == 0. || std::abs(n - n0) <= mesh_tol * n0) && n <= before->n[c] + mesh_tol * n0,
+                            context + "bernoulli must preserve full multiplicity or remove entire SD");
+                } else if (model != Model::Stochastic || step == 0) {
                     near(n, surviving, mesh_tol, context + "represented N, cell " + std::to_string(c));
                 } else {
                     require(before && n >= 0 && n <= before->n[c], context + "unbounded stochastic thinning");
@@ -210,8 +214,9 @@ void check_step (Model model, int step, const Snapshot& now, const Snapshot* bef
                 if (!row || total == 0) { continue; }
                 // A threshold crossing deposits the entire previous population,
                 // including the nonzero residual, once and in the same face shares.
-                const double lost = model == Model::Stochastic ? before->n[c]-n : population(step-1)-surviving;
-                const double lost_to_date = n0 - (model == Model::Stochastic ? n : surviving);
+                const bool random_model = model == Model::Stochastic || model == Model::Bernoulli;
+                const double lost = random_model ? before->n[c]-n : population(step-1)-surviving;
+                const double lost_to_date = n0 - (random_model ? n : surviving);
                 for (int g = 0; g < 3; ++g) {
                     sample[g] += lost*rate[g]/total;
                     kg[g] += lost_to_date*mass*rate[g]/total;
@@ -219,12 +224,15 @@ void check_step (Model model, int step, const Snapshot& now, const Snapshot* bef
             }
         }
     }
-    if (model == Model::Stochastic && step > 0) {
+    if ((model == Model::Stochastic || model == Model::Bernoulli) && step > 0) {
         const auto bounds = std::minmax_element(now.n.begin(), now.n.end());
         require(*bounds.second - *bounds.first > 1., context + "no stochastic spread across identical cells");
         const double survival = std::exp(-1024.*step*dt);
         // Smoke bound on the ensemble, not a prescribed seedwise trajectory.
-        require(std::abs(now.number()-cells*n0*survival) < 10.*std::sqrt(cells*n0*(1.-survival)),
+        const double sigma = model == Model::Bernoulli
+            ? n0 * std::sqrt(cells * survival * (1. - survival))
+            : std::sqrt(cells * n0 * (1. - survival));
+        require(std::abs(now.number()-cells*n0*survival) < 10.*sigma,
                 context + "stochastic mean inconsistent with uniform thinning");
     }
     if (!row) { return; }
@@ -232,7 +240,7 @@ void check_step (Model model, int step, const Snapshot& now, const Snapshot* bef
     const auto& r = *row;
     near(r[0], (step-1)*dt, log_tol, context + "row time (start of sampled step)");
     near(r[1], dt, log_tol, context + "row dt (not output interval)");
-    const double tol = model == Model::Stochastic ? mesh_tol : log_tol;
+    const double tol = (model == Model::Stochastic || model == Model::Bernoulli) ? mesh_tol : log_tol;
     for (int g = 0; g < 3; ++g) {
         near(r[2+g], sample[g], tol, context + "sampled count, group " + std::to_string(g));
         near(r[5+g], kg[g], tol, context + "cumulative kg, group " + std::to_string(g));
@@ -262,7 +270,7 @@ void check (const fs::path& dir, Model model, int first, int last, int cadence, 
     Snapshot prev;
     int sampled = 0;
     for (int step = first; step <= last; ++step) {
-        const auto now = read_plot(dir, step, model == Model::Threshold);
+        const auto now = read_plot(dir, step, model == Model::Threshold || model == Model::Bernoulli);
         const bool emit = cadence && step > first && step%cadence == 0;
         check_step(model, step, now, step == first ? nullptr : &prev, emit ? &rows.at(sampled) : nullptr);
         if (!reference.empty()) {

@@ -1796,7 +1796,7 @@ if(ERF_ENABLE_PARTICLES AND NOT (ERF_ENABLE_CUDA OR ERF_ENABLE_HIP OR ERF_ENABLE
         set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 600 PROCESSORS ${ranks}
             ENVIRONMENT "OMP_NUM_THREADS=1" LABELS "regression;cloud-chamber;particles;sd-wall-loss")
     endfunction()
-    foreach(mode Disabled Constant Measured Periodic Settling Threshold Diffusion Stochastic Restart Reject)
+    foreach(mode Disabled Constant Measured Periodic Settling Threshold Diffusion Stochastic Bernoulli Restart Reject)
         add_sd_wall_loss_test(${mode} ${mode} 1)
     endforeach()
     if(ERF_ENABLE_MPI AND ERF_TEST_NRANKS GREATER 1)

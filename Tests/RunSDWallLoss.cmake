@@ -141,6 +141,11 @@ elseif(MODE STREQUAL "Stochastic")
     fresh(active)
     run(active sim.log OK ${measured} ${w}.method=stochastic)
     check(active stochastic 0 6 2)
+elseif(MODE STREQUAL "Bernoulli")
+    fresh(active)
+    run(active sim.log OK ${measured} ${w}.method=bernoulli
+        "erf.plot_vars_1=${sd}_number_density ${sd}_mass_density ${sd}_sd_number_density")
+    check(active bernoulli 0 6 2)
 elseif(MODE STREQUAL "Restart")
     set(input physical_chamber.i)
     # Steps 2,4,6 write. Checkpoint 3 contains real particles AND nonzero loss

@@ -227,4 +227,46 @@ TEST(SDWallLoss, StochasticRemovalRespectsBoundsAndMoments)
     }
 }
 
+TEST(SDWallLoss, BernoulliRemovalHonorsEndpointsAndRate)
+{
+    struct ScopedHostRng {
+        std::stringstream state;
+        ScopedHostRng () { amrex::SaveRandomState(state); }
+        ~ScopedHostRng () { amrex::RestoreRandomState(state, amrex::OpenMP::get_max_threads(), 0); }
+    } restore_rng;
+    const auto engine = amrex::getInvalidRandomEngine();
+
+    EXPECT_FALSE(sdwl::sd_wall_loss_bernoulli_remove(Real(0), engine));
+    EXPECT_FALSE(sdwl::sd_wall_loss_bernoulli_remove(Real(-0.1), engine));
+    EXPECT_TRUE(sdwl::sd_wall_loss_bernoulli_remove(Real(1), engine));
+    EXPECT_TRUE(sdwl::sd_wall_loss_bernoulli_remove(Real(1.5), engine));
+
+    for (const Real prob : {Real(0.2), Real(0.5), Real(0.8)}) {
+        SCOPED_TRACE(prob);
+        constexpr int n = 8192;
+        int removed = 0;
+        for (int i = 0; i < n; ++i) {
+            if (sdwl::sd_wall_loss_bernoulli_remove(prob, engine)) { ++removed; }
+        }
+        const double mean = double(removed) / n;
+        const double se = std::sqrt(double(prob) * (1.0 - double(prob)) / n);
+        EXPECT_NEAR(mean, double(prob), 8.0 * se);
+    }
+}
+
+TEST(SDWallLoss, ParserAcceptsBernoulliAliases)
+{
+    for (const char* name : {"bernoulli", "deactivate", "whole_sd"}) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(amrex::ParmParse::getEntries(profile_scope).empty());
+        ScopedProfileInputs inputs;
+        inputs.pp.add("wall_loss.enable", true);
+        inputs.pp.add("wall_loss.method", name);
+        sdwl::Params p;
+        sdwl::read_params(inputs.pp, p);
+        ASSERT_TRUE(p.enable);
+        EXPECT_EQ(p.method, sdwl::SDWL_Bernoulli);
+    }
+}
+
 } // namespace

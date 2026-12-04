@@ -43,7 +43,8 @@ void read_params (amrex::ParmParse& pp, Params& p)
     std::string method = "deterministic", model = "constant";
     pp.query(key("method"), method);
     if (method == "stochastic" || method == "binomial") { p.method = SDWL_Stochastic; }
-    else { require(method == "deterministic" || method == "exponential", "method: expected deterministic/exponential or stochastic/binomial"); }
+    else if (method == "bernoulli" || method == "deactivate" || method == "whole_sd") { p.method = SDWL_Bernoulli; }
+    else { require(method == "deterministic" || method == "exponential", "method: expected deterministic/exponential, stochastic/binomial, or bernoulli/deactivate/whole_sd"); }
     pp.query(key("deposition_velocity_model"), model);
     if (model == "diffusion" || model == "stokes_einstein") { p.dep_vel_model = SDWL_Diffusion; }
     else if (model == "measured_rate" || model == "measured_profile") { p.dep_vel_model = SDWL_MeasuredRate; }
@@ -200,6 +201,7 @@ struct TileLoss {
     const ParticleReal *radius, *mass, *vterm;
     const sdwl::Params* params;
     Real* totals;
+    int* any_invalidated;
     Walls walls;
     Real dt, midpoint;
 
@@ -235,8 +237,14 @@ struct TileLoss {
         if (!(k > 0)) { return; }
 
         const Calc optical_depth = Calc(k)*Calc(dt);
-        Calc next;
-        if (rng != nullptr) {
+        Calc next = old;
+        bool deactivate = false;
+        if (p.method == sdwl::SDWL_Bernoulli) {
+            const Calc prob = sdwl::sd_wall_loss_probability(Calc(k), Calc(dt));
+            if (!sdwl::sd_wall_loss_bernoulli_remove(prob, *rng)) { return; }
+            next = 0;
+            deactivate = true;
+        } else if (rng != nullptr) {
             const Calc prob = sdwl::sd_wall_loss_probability(Calc(k), Calc(dt));
             next = old - sdwl::sd_wall_loss_stochastic_removed(old, prob, *rng);
         } else if (optical_depth < Calc(0.5)) {
@@ -246,10 +254,13 @@ struct TileLoss {
             next = old * std::exp(-optical_depth);
         }
         ParticleReal stored = ParticleReal(next);
-        if (p.deactivate_on_depletion && (stored == 0 || Calc(stored) < Calc(p.deactivate_threshold))) {
+        if (deactivate || (p.deactivate_on_depletion && (stored == 0 || Calc(stored) < Calc(p.deactivate_threshold)))) {
             stored = 0;
             active[i] = 0;
             particle.id().make_invalid(); // terminal loss, never recycled
+            HostDevice::Atomic::Add(any_invalidated, 1);
+            // If old == 0, still deactivate the SD without depositing phantom number/mass.
+            if (old == 0) { return; }
         }
         // Tally the change actually representable in the particle SoA. In
         // particular a sub-ULP update must not deposit phantom number or mass.
@@ -280,12 +291,15 @@ void SuperDropletPC::WallLoss (int lev, amrex::Real dt, amrex::Real time, int it
     const Walls walls(Geom(lev), bc);
     const int n = 6 + m_wall_loss.num_bins;
     Vector<Real> global(n, Real(0));
+    int removed_any = 0;
     if (walls.any() && dt > 0) {
         // A host-to-device copy (not a fill kernel capturing the whole profile),
         // completed before ParIter can rotate through multiple GPU streams.
         const Gpu::DeviceVector<sdwl::Params> config{m_wall_loss};
         Gpu::DeviceVector<Real> totals(n, Real(0));
-        const bool stochastic = m_wall_loss.method == sdwl::SDWL_Stochastic;
+        Gpu::DeviceScalar<int> any_invalidated(0);
+        const bool use_rng = m_wall_loss.method == sdwl::SDWL_Stochastic
+                          || m_wall_loss.method == sdwl::SDWL_Bernoulli;
         const Real midpoint = time + Real(0.5)*dt;
         constexpr int roff = SuperDropletsRealIdx::ncomps, ioff = SuperDropletsIntIdx::ncomps;
 #ifdef AMREX_USE_OMP
@@ -299,9 +313,9 @@ void SuperDropletPC::WallLoss (int lev, amrex::Real dt, amrex::Real time, int it
                 soa.GetRealData(roff + SuperDropletsRealIdxSoA_RT::radius).data(),
                 soa.GetRealData(SuperDropletsRealIdx::mass).data(),
                 soa.GetRealData(roff + SuperDropletsRealIdxSoA_RT::term_vel).data(),
-                config.dataPtr(), totals.dataPtr(), walls, dt, midpoint};
+                config.dataPtr(), totals.dataPtr(), any_invalidated.dataPtr(), walls, dt, midpoint};
             const int np = pti.GetArrayOfStructs().numParticles();
-            if (stochastic) {
+            if (use_rng) {
                 ParallelForRNG(np, [=] AMREX_GPU_DEVICE (int i, const RandomEngine& rng) noexcept { tile.apply(i, &rng); });
             } else {
                 ParallelFor(np, [=] AMREX_GPU_DEVICE (int i) noexcept { tile.apply(i, nullptr); });
@@ -309,8 +323,11 @@ void SuperDropletPC::WallLoss (int lev, amrex::Real dt, amrex::Real time, int it
         }
         Gpu::synchronize(); // all tile streams before copy and config destruction
         Gpu::copy(Gpu::deviceToHost, totals.begin(), totals.end(), global.begin());
+        removed_any = any_invalidated.dataValue();
     }
     ParallelDescriptor::ReduceRealSum(global.dataPtr(), n);
+    ParallelDescriptor::ReduceIntMax(removed_any);
+    if (removed_any > 0) { Redistribute(); }
     m_wall_loss_history.record(m_name, m_wall_loss_signature, m_wall_loss.diag_interval, iter+1, time, dt, global);
 }
 #endif // ERF_USE_PARTICLES
