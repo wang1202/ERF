@@ -193,7 +193,8 @@
         if (ibseb_params.enable && ibseb_params.couple_heat &&
             level < static_cast<int>(m_ibseb.size()) && m_ibseb[level]) {
             m_ibseb[level]->add_heat_flux_to_source(cc_src, S_data[IntVars::cons], fine_geom,
-                                                    solverChoice.c_p, solverChoice.rdOcp);
+                                                    solverChoice.c_p, solverChoice.rdOcp,
+                                                    detJ_cc[level].get());
         }
 
         // Nudging of potential temperature towards observations at stations
@@ -424,11 +425,12 @@
 #include "ERF_ImplicitPre.H"
 
             // NOTE: the implicit part of the vertical (rho theta) diffusion is not added to the flux
-            //       registers.  (rho theta) is refluxed only on anelastic and pseudo-incompressible
-            //       levels, and there no stage whose fluxes are registered solves implicitly: RK2
-            //       turns the solve off, and
-            //       MidPoint solves in stage 0 but registers stage 1 (see SolverChoice and
-            //       StageFluxWeight).
+            //       registers.  On anelastic and pseudo-incompressible levels no stage whose fluxes are
+            //       registered solves implicitly (RK2 turns the solve off; MidPoint solves in stage 0
+            //       but registers stage 1).  On compressible levels only the explicit (1 - fac) part is
+            //       registered in ERF_SlowRhsPre when vert_implicit_fac[2] > 0; PBL refinement boxes
+            //       must span the full vertical domain (ERF_RefineBox.cpp), so they have no interior
+            //       horizontal coarse/fine z-faces.
 
             MultiFab::Saxpy(scratch, -one_d, S_old[IntVars::cons], 1, 1, 1, 0); // scratch  := (S_new - S_old)           (for rhotheta only)
             scratch.mult(one_d / stage_dt);                                 // scratch  := (S_new - S_old) / stage_dt

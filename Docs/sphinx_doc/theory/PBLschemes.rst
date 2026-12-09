@@ -118,18 +118,58 @@ the implementation of MYNN PBL models in ERF.
 
 .. _MYNNEDMF:
 
-MYNN-EDMF Level 2.5 PBL Model
------------------------------
+MYNN-EDMF PBL Model
+-------------------
 
-.. note::
+``erf.pbl_type = MYNNEDMF`` selects a native C++ port of the MYNN eddy-diffusivity /
+mass-flux (EDMF) scheme of WRF v4.6.1 (``phys/module_bl_mynn.F``), described in
+`Olson et al. (2019) <https://doi.org/10.25923/n9wm-be49>`_.  Beyond the level-2.5 closure
+above, it carries
 
-   ERF's MYNN-EDMF is a port of the MYNN-EDMF scheme of WRF.  It is tested in ERF's
-   continuous integration for results that do not depend on the domain decomposition, but it
-   has not yet been compared with WRF on a real case.
+- the WRF master length scale (``bl_mynn_mixlength`` 0, 1 or 2: the original MYNN, the
+  RAP/HRRR blend, or the BouLac-based variant), aware of the plume area and velocity;
+- the closure levels 2.5, 2.6 and 3.0 (``bl_mynn_closure``), with the temperature and
+  moisture variances and their covariance diagnosed (2.5, 2.6) or prognosed (3.0);
+- partial condensation with a subgrid cloud PDF (``bl_mynn_cloudpdf``), which also sets
+  the buoyancy coefficients of the moist closure;
+- the dynamic multi-plume (DMP) mass flux of up to eight updrafts launched from the surface
+  layer, which transport heat, moisture, momentum and optionally TKE, entrain and detrain,
+  and form shallow cumulus;
+- WRF's hybrid theta_v / TKE PBL height and scale-aware partition functions.
 
-MYNN-EDMF extends the MYNN Level 2.5 model with the advancements that Olson et al. (2019)
-describe for WRF: an eddy-diffusivity mass-flux (EDMF) treatment of the nonlocal transport by
-convective plumes, with its coupling to the subgrid clouds.
+Every column routine and the whole column driver were compared with WRF's Fortran
+compiled in double precision; the driver agrees with ``mynn_bl_driver`` to 1e-11 relative
+or better over several steps and option sets.  The unit tests in ``Tests/Unit/MYNNEDMF``
+keep that comparison, with the harness that made their fixtures.  All routines are
+``AMREX_GPU_HOST_DEVICE`` and run one column per thread.
+
+The scheme couples to ERF in one of two ways, chosen with ``erf.mynnedmf.coupling``:
+
+``diffusivity`` (default)
+   The scheme diagnoses the vertical eddy diffusivities of momentum, heat, moisture and
+   TKE and the master length scale; ERF's own vertical diffusion and TKE equation use them,
+   as for MYNN Level 2.5.  WRF computes these on cell faces; each ERF cell takes the mean
+   of its two faces.  The mass flux shapes the diffusivities through the length scale but
+   does not transport anything.
+
+``tendency``
+   Once per step, before the dynamics, the scheme's own implicit column solve (with the
+   mass-flux transport and the surface fluxes) and its TKE prediction update the potential
+   temperature, the water species, the TKE and the horizontal velocity, as in WRF.  ERF's
+   vertical diffusion, its surface fluxes in the diffusion terms and its vertical implicit
+   solve are then off, as for native SHOC.
+
+By default (``erf.mynnedmf.thermo = erf``) the scheme follows ERF's thermodynamics and
+surface layer: the saturation vapor pressure is ERF's (``erf.saturation_method``), used in
+WRF's blend between liquid and ice; the surface boundary condition of the TKE takes the
+gradient functions of ERF's surface layer, the companions of the stability functions its
+fluxes come from; and the von Karman constant (0.41) and the water constants are ERF's.
+``erf.mynnedmf.thermo = wrf`` keeps WRF's fits (Flatau polynomials; the gradient functions
+of the Jimenez et al. 2012 pair, now also in ERF_MOSTUtils.H) and constants (von Karman
+0.4).  Top-down mixing driven by cloud-top radiative cooling (``erf.mynnedmf.topdown``) is
+available, driven by ERF's radiative heating rates.  Not ported: the JPL downdrafts, the
+chemistry mixing with emission and deposition, and the stochastic parameter
+perturbations.  See :ref:`inputs-mynnedmf` for the inputs.
 
 .. _MYJ:
 
@@ -1172,30 +1212,27 @@ depend on the decomposition. With :math:`u_* = 0.3` m/s and :math:`\theta_1 = 30
 single precision.
 
 
-Countergradient corrections are computed as follows:
+When ``erf.enable_ysu_countergradient = true`` (the default), nonlocal countergradient terms inside the
+unstable/neutral PBL (:math:`z \le h`) follow WRF's ``module_bl_ysu.F`` (Hong et al. 2006):
 
 .. math::
 
-   \gamma_\theta =
+   \gamma_\theta = \frac{\min(b\,\overline{(w'\theta')_0} / w_{s0},\ \gamma_{\theta,\max})}{h}, \qquad
+   \gamma_u = \frac{\mathrm{brint}\,u_1}{h}, \qquad
+   \gamma_v = \frac{\mathrm{brint}\,v_1}{h}, \qquad
+   \gamma_{q_k} = \gamma_C = 0.
 
-.. math::
-   \gamma_u =
-
-.. math::
-   \gamma_v =
-
-.. math::
-   \gamma_{q_k} = \gamma_C = 0
-
-Entrainment fluxes are computed:
-
-.. math::
-   \overline{\left(w'c' \right)_h} =
-
-.. math::
-   \overline{\left(w'c' \right)_h} =
-
-Within the PBL (:math:`z \leq h`),
+Note that the moisture scale ``HGAMQ`` enters the virtual temperature excess :math:`\theta_T` (`VPERT`) used to
+diagnose :math:`h` (scaled by ``erf.enable_ysu_sat_limiter`` near saturation when enabled), whereas the vertical
+moisture diffusion equation carries no :math:`-\gamma_q` countergradient flux in YSU (matching WRF
+``module_bl_ysu.F``). Because ERF applies :math:`\gamma_\theta, \gamma_u, \gamma_v` only in the vertical implicit
+diffusion solves weighted by ``erf.vert_implicit_fac``, setups without implicit vertical thermal and momentum
+diffusion (such as ``erf.vert_implicit = false``, ``erf.vert_implicit_fac = 0``, ``erf.terrain_type = EB``, or
+anelastic/pseudo-incompressible ``RK2`` levels) abort unless ``erf.enable_ysu_countergradient = false``. On
+compressible levels, setting ``erf.vert_implicit_fac = 1 1 1`` is recommended so that all three Runge-Kutta stages
+include the full countergradient flux; on anelastic/pseudo-incompressible ``MidPoint`` levels, ERF forces
+``vert_implicit_fac = 0`` in the second stage, so the countergradient flux enters the first-stage midpoint
+predictor and is omitted from the final stage update (ERF prints a startup warning in both partial-stage cases).
 
 .. _YSUReferences:
 

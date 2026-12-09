@@ -2175,6 +2175,12 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
+            // Global, as use_native_shoc: one level whose PBL scheme mixes its columns
+            // (MYNN-EDMF with tendency coupling) turns off ERF's implicit vertical
+            // diffusion on every level
+            if (turbChoice[lev].pbl_owns_vertical_mixing()) {
+                use_pbl_column_mixing = true;
+            }
         }
 
         // Set up the vertical implicit diffusion solve
@@ -2226,8 +2232,9 @@ struct SolverChoice {
             }
         }
 
-        // Handle shoc case -- SHOC owns whatever vertical diffusion the host does not
-        if (uses_shoc_family()) {
+        // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
+        // owns whatever vertical diffusion the host does not
+        if (uses_shoc_family() || use_pbl_column_mixing) {
             const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
             const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
             if (!host_owns_scalars &&
@@ -2235,11 +2242,11 @@ struct SolverChoice {
                   (user_set_imp_moisture && implicit_moisture_diffusion) ||
                   (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
                 amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "SHOC owns vertical scalar diffusion." << "\n";
+                               << "the PBL scheme owns vertical scalar diffusion." << "\n";
             }
             if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
                 amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "SHOC owns vertical momentum diffusion." << "\n";
+                               << "the PBL scheme owns vertical momentum diffusion." << "\n";
             }
 
             implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
@@ -2249,9 +2256,9 @@ struct SolverChoice {
 
             // Make the resulting configuration visible in the run log
             if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since SHOC owns diffusion." << "\n";
+                amrex::Print() << "Turning off vertical implicit solve for all components since the PBL scheme owns diffusion." << "\n";
             } else {
-                amrex::Print() << "SHOC hands vertical diffusion of"
+                amrex::Print() << "The PBL scheme hands vertical diffusion of"
                                << (host_owns_scalars  ? " scalars"  : "")
                                << (host_owns_momentum ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
@@ -2260,7 +2267,7 @@ struct SolverChoice {
                                << ", tke = "      << implicit_ke_diffusion
                                << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
             }
-        } // uses_shoc_family
+        } // use_pbl_column_mixing
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -2799,27 +2806,71 @@ struct SolverChoice {
             }
         }
 
-        // Countergradient validation: ensure required implicit diffusion is enabled
         for (int lev = 0; lev <= max_level; lev++) {
-            if (turbChoice[lev].enable_mrf_countergradient) {
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                    vert_implicit_fac[lev][0] > zero ||
-                    vert_implicit_fac[lev][1] > zero ||
-                    vert_implicit_fac[lev][2] > zero,
-                    "enable_mrf_countergradient requires vert_implicit_fac > 0");
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                    implicit_thermal_diffusion,
-                    "enable_mrf_countergradient requires implicit_thermal_diffusion = true");
-                if (moisture_type != MoistureType::None) {
-                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                        implicit_moisture_diffusion,
-                        "enable_mrf_countergradient with moisture requires implicit_moisture_diffusion = true");
+            turbChoice[lev].check_params(phys_bc_type);
+        }
+
+        // Countergradient validation: ensure required implicit diffusion is enabled
+        bool cg_partial_compressible_warn = false;
+        bool cg_partial_anelastic_warn    = false;
+        for (int lev = 0; lev <= max_level; lev++) {
+            const bool theta_cg = turbChoice[lev].uses_theta_countergradient();
+            const bool moist_cg = turbChoice[lev].uses_moisture_countergradient();
+            const bool mom_cg   = turbChoice[lev].uses_momentum_countergradient();
+            if (theta_cg || moist_cg || mom_cg) {
+                const std::string cg_opt = (turbChoice[lev].pbl_type == PBLType::YSU)
+                                         ? "erf.enable_ysu_countergradient"
+                                         : "erf.enable_mrf_countergradient";
+                if (!(vert_implicit_fac[lev][0] > zero ||
+                      vert_implicit_fac[lev][1] > zero ||
+                      vert_implicit_fac[lev][2] > zero)) {
+                    amrex::Abort(cg_opt + " requires vertical implicit diffusion "
+                                 "(vert_implicit_fac > 0) at level " + std::to_string(lev) +
+                                 "; enable implicit vertical diffusion or set " + cg_opt + " = false");
+                }
+                if (theta_cg && !implicit_thermal_diffusion) {
+                    amrex::Abort(cg_opt + " requires erf.implicit_thermal_diffusion = true at level " +
+                                 std::to_string(lev));
+                }
+                if (moist_cg && (moisture_type != MoistureType::None) && !implicit_moisture_diffusion) {
+                    amrex::Abort(cg_opt + " with moisture requires erf.implicit_moisture_diffusion = true "
+                                 "at level " + std::to_string(lev));
+                }
+                if (mom_cg && !implicit_momentum_diffusion) {
+                    amrex::Abort(cg_opt + " requires erf.implicit_momentum_diffusion = true at level " +
+                                 std::to_string(lev));
+                }
+                if (compressibility_type[lev] == CompressibilityType::FullyCompressible) {
+                    for (int s = 0; s < 3; ++s) {
+                        if (vert_implicit_fac[lev][s] < one) {
+                            cg_partial_compressible_warn = true;
+                        }
+                    }
+                } else {
+                    for (int s = 0; s < 2; ++s) {
+                        if (vert_implicit_fac[lev][s] < one) {
+                            cg_partial_anelastic_warn = true;
+                        }
+                    }
                 }
             }
         }
-
-        for (int lev = 0; lev <= max_level; lev++) {
-            turbChoice[lev].check_params(phys_bc_type);
+        if (cg_partial_compressible_warn) {
+            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on a compressible level "
+                           << "where erf.vert_implicit_fac is below 1 in at least one Runge-Kutta stage "
+                           << "(the default is 1 1 0).  Because the countergradient flux is applied only "
+                           << "in the implicit vertical solve weighted by vert_implicit_fac, stages with "
+                           << "vert_implicit_fac < 1 apply a reduced or zero countergradient flux; set "
+                           << "erf.vert_implicit_fac = 1 1 1 to apply the full countergradient flux in "
+                           << "every stage." << std::endl;
+        }
+        if (cg_partial_anelastic_warn) {
+            amrex::Print() << "WARNING: nonlocal PBL countergradient transport is active on an anelastic or "
+                           << "pseudo-incompressible MidPoint level.  Because MidPoint forces "
+                           << "vert_implicit_fac to 0 in its second stage and the countergradient flux is "
+                           << "applied only in the implicit vertical solve, the countergradient flux enters "
+                           << "the first-stage midpoint predictor but is omitted from the final stage update."
+                           << std::endl;
         }
     }
 
@@ -3301,6 +3352,7 @@ struct SolverChoice {
 
     // Should we use SHOC?
     bool use_native_shoc = false;
+    bool use_pbl_column_mixing = false; // some level's PBL scheme mixes vertically itself
 
     // Native shoc transport mode
     ShocTransportMode     shoc_transport_mode     = ShocTransportMode::StateUpdate;
@@ -3469,7 +3521,8 @@ struct SolverChoice {
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
+        if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
@@ -3479,7 +3532,7 @@ struct SolverChoice {
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
     }
 

@@ -193,6 +193,9 @@ target_sources(${erf_exe_name}
     # cell, give a column with no crossing the top of the scan, and give a surface cell already
     # above Ribcr the floor without dividing 0 by 0 (erf-model/ERF#4458).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLRibCrossing.cpp
+    # Motivation: the native MYNN-EDMF column driver must reproduce WRF v4.6.1
+    # mynn_bl_driver (fixtures from the double-precision Fortran), on the device as well.
+    ${CMAKE_CURRENT_SOURCE_DIR}/MYNNEDMF/ERF_GTestMYNNEDMFColumn.cpp
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
@@ -226,6 +229,10 @@ target_sources(${erf_exe_name}
     # through the lower face of the top row and both faces of a coarse/fine row, or the column
     # loses momentum through the face below the top cell (erf-model/ERF#4822).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
+    # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v into
+    # the implicit vertical theta solve while keeping moisture downgradient (matching WRF YSU),
+    # whereas MRF with erf.enable_mrf_countergradient routes both HGAMT_v and HGAMQ_v.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp
     # Motivation: the opt-in WRF Smagorinsky-2D limits must reproduce WRF's smag2d_km numbers
@@ -293,6 +300,7 @@ target_sources(${erf_exe_name}
     # materials by building, even when its tallest column is a spire level 0
     # leaves fluid, or the level holds only some of the buildings.
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBLevelNumbering.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBTerrainGeometry.cpp
     # Motivation: the ray cast of the building faces reads a per-rank patch of the
     # column map with a halo sized for the shallowest ray, instead of a map of the whole
     # domain on every rank (erf-model/ERF#4020): a ray that leaves the patch is in open
@@ -533,6 +541,8 @@ target_sources(${erf_exe_name}
 # evaluators while the host owners retain the sampled arrays through EB builds.
 target_sources(${erf_exe_name} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/EB/ERF_GTestBuildingsIF.cpp)
+target_compile_definitions(${erf_exe_name} PRIVATE
+  ERF_MYNNEDMF_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/MYNNEDMF/fixtures")
 target_compile_definitions(${erf_exe_name} PRIVATE
   ERF_BUILDINGS_TEST_STL="${PROJECT_SOURCE_DIR}/Tests/test_files/BuildingsIF/unit_cube.stl")
 if(ERF_DIM STREQUAL "3")

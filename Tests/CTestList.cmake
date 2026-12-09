@@ -2133,18 +2133,20 @@ add_test_field_bounds(PBL_RibHeight_YSU "plt2d00002" pblh 146.0 146.6)
 set(TEST_FILES_DIR PBL_RibHeight_YSU)
 add_test_field_bounds(PBL_RibHeight_YSU_Stretched "plt2d00002" pblh 146.0 146.6)
 # The same over a heated surface (0.2 K m/s), where the first guess feeds the corrector:
-# 230.5 m on both meshes; 233.6 m before the fix, and 229.0 m with only the corrector fixed
+# 230.2 m on both meshes with HGAMT active in the theta solve (230.5 m without it; 233.6 m
+# before erf-model/ERF#5167, and 229.0 m with only the corrector fixed)
 add_test_field_bounds(PBL_RibHeight_YSU_Heated "plt2d00002" pblh 230.0 231.0)
 add_test_field_bounds(PBL_RibHeight_YSU_Heated_Stretched "plt2d00002" pblh 230.0 231.0)
 unset(TEST_FILES_DIR)
 # YSU cloud PBLH extension with the entrainment term off (erf-model/ERF#5191). The PBL-top cell
 # (z = 496 m, dz = 32 m) is cloudy, so erf.enable_ysu_cloud_pblh raises the PBL-top index by one
 # and that cell takes the in-PBL diffusivity. Its top face is above the PBL height, so the
-# K profile term vanishes and Kmv = rho (0.1 + 0.001 dz) = 0.132 rho = 0.14497, against the
-# free-atmosphere floor 0.1 rho = 0.10983 without the extension. Before the fix the extension
+# K profile term vanishes and Kmv = rho (0.1 + 0.001 dz) = 0.132 rho = 0.14454, against the
+# free-atmosphere floor 0.1 rho = 0.10950 without the extension (0.14497 and 0.10983 before
+# HGAMT entered the theta solve). Before the fix the extension
 # was skipped whenever erf.enable_ysu_entrainment = false and the first test gave 0.10983.
 # The second test switches the extension off, and the third keeps it with the entrainment
-# term on (0.14500; the entrainment diffusivity goes to the cell above). The second and third
+# term on (0.14456; the entrainment diffusivity goes to the cell above). The second and third
 # gave the same values before the fix: they pin the behavior the fix must not change. The
 # bounds are 3.5 percent wide, since the value carries the density, and the two outcomes
 # differ by 32 percent.
@@ -2183,6 +2185,24 @@ add_test_abort(PBL_YSU_PblhCalcNeedsPBLType ${CMAKE_CURRENT_SOURCE_DIR}/test_fil
                PBL_NoCrossing_YSU.i
                "erf.most.pblh_calc = YSU takes its PBL height from erf.pbl_type = YSU"
                "erf.pbl_type=MRF")
+# YSU nonlocal countergradient fluxes exist only in the vertical implicit solves: turning the
+# implicit solves off while erf.enable_ysu_countergradient is true must abort rather than drop them
+add_test_abort(PBL_YSU_CountergradientNeedsVertImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
+               "erf.vert_implicit_fac=0")
+add_test_abort(PBL_YSU_CountergradientNeedsThermalImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_thermal_diffusion = true"
+               "erf.implicit_thermal_diffusion=false")
+add_test_abort(PBL_YSU_CountergradientNeedsMomImplicit ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires erf.implicit_momentum_diffusion = true"
+               "erf.implicit_momentum_diffusion=false")
+add_test_abort(PBL_YSU_CountergradientAnelasticRK2 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/PBL_NoCrossing_YSU
+               PBL_NoCrossing_YSU.i
+               "erf.enable_ysu_countergradient requires vertical implicit diffusion"
+               "erf.anelastic=1 erf.timestepping_type=RK2 erf.use_fft=false")
 # k-eqn RANS canopy terms in a uniform, fully forested box: one step of the wind (drag with
 # density) and of k (wake production, short-circuit sink, length cap, implicit dissipation)
 # against the closed-form stage solution in the deck. The wall at the bottom (needed for the
@@ -3139,6 +3159,9 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
       "kEqn_PBLHCap|erf.rans_type=kEqn erf.theta_ref=300 erf.most.pblh_calc=MYNN25 erf.rans_lscale_from_pblh=true|sounding_dry"
       "MYNN25|erf.pbl_type=MYNN25 erf.most.pblh_calc=MYNN25|sounding_dry"
       "MYNNEDMF|erf.pbl_type=MYNNEDMF erf.most.pblh_calc=MYNN25|sounding_dry"
+      # The scheme's own column solve (mass-flux transport included) updating the state,
+      # and its own PBL height feeding the w* correction of the surface fluxes
+      "MYNNEDMF_Tendency|erf.pbl_type=MYNNEDMF erf.mynnedmf.coupling=tendency erf.most.pblh_calc=MYNNEDMF erf.most.include_wstar=true|sounding_dry"
       "MYJ|erf.pbl_type=MYJ erf.most.pblh_calc=MYNN25|sounding_dry"
       "NativeSHOC|erf.pbl_type=NATIVE_SHOC|sounding_dry"
       # sounding_moist is supersaturated below 150 m on purpose: over the 10 steps of a parity
@@ -5365,6 +5388,11 @@ add_test_abort(IBSEB_SunFloorNinety
                IBSEB_Cube.i
                "erf.ibseb.sun_min_elev_deg must be in"
                "erf.ibseb.sun_min_elev_deg=90.0")
+add_test_abort(IBSEB_GridSplitInZ
+               ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
+               IBSEB_RefinedLevels.i
+               "erf.ibseb.enable does not support grids split in z: level 1"
+               "amr.no_box_split_dir=-1 'amr.max_grid_size_z=16 8' erf.timestepping_type=RK3_NoSubstepping 'erf.vert_implicit_fac=0 0 0'")
 
 # The balance on two levels (Tests/RunIBSEBRefinedLevels.cmake): a cube on level 1 and a
 # tower outside it, whose shadow the cube's level-1 faces must find through level 0's
@@ -5429,10 +5457,10 @@ endfunction(add_test_ibseb_two_stream_sun)
 # under an absorbing sky each face gets the exact beam and reflected light at its height, on
 # one level and on two (level 1 refined in z too); a scattering sky adds diffuse light and
 # leaves the beam alone; at night the faces get no sunlight; a restart keeps the reports.
-# Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave off
-# with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation, inputs
-# of the faces' own clear-sky radiation given with it, and a refined level whose grids do
-# not span the domain in z (it has no column sweep of its own).
+# A shallow refined level also receives interpolated canopy forcing from the coarse-level
+# sweep. Then the start-up aborts: no two-stream radiation, its shortwave off, its longwave
+# off with lw_mode = two_stream, lw_mode = two_stream without the two-stream radiation,
+# and inputs of the faces' own clear-sky radiation given with it.
 function(add_test_ibseb_two_stream_provider TEST_NAME)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
@@ -5682,23 +5710,6 @@ if(ERF_ENABLE_MPI AND NOT WIN32)
                  IBSEB_TwoStreamProvider.i
                  "T_ground is not used with erf.ibseb.lw_mode = two_stream"
                  "erf.ibseb.T_ground=300.0")
-  add_test_abort(IBSEB_TwoStreamProviderShallowLevel
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "grids of level 1 do not span the domain in z"
-                 "erf.radiation_model=TwoStream erf.fixed_solar_zenith_angle=0.3420201433256688 erf.rad_t_sfc=300.0 erf.ibseb.radiation=two_stream amr.refine_whole_domain_dir=-1 erf.city.in_box_lo=100.0 180.0 0.0 erf.city.in_box_hi=220.0 300.0 100.0")
-  add_test_abort(IBSEB_RefinedLevelCutsBuilding
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "lie on the edge of level 1"
-                 "erf.city.in_box_lo=160.0 180.0")
-  # A 4 m block across level 1's edge that only level 1 resolves (5 m cells there, 10 m
-  # below): the level-0 check cannot see it, IBFaceSet::build() must.
-  add_test_abort(IBSEB_RefinedLevelCutsLowBuilding
-                 ${CMAKE_CURRENT_SOURCE_DIR}/test_files/IBSEB_RefinedLevels
-                 IBSEB_RefinedLevels.i
-                 "cell faces against solid cells outside its grids"
-                 "amr.ref_ratio_vect=2 2 2 erf.buildings_file_name=cube_and_low_block_10m.txt")
   # A report file from an earlier version (20 columns, no building_level0): a restart
   # appending to it must stop rather than write rows its header does not describe.
   add_test_abort(IBSEB_ReportOldColumns
@@ -5938,6 +5949,29 @@ if(ERF_ENABLE_NETCDF AND ERF_TEST_PYTHON)
                   RESULT_VARIABLE _wrf_nested_python_status
                   OUTPUT_QUIET ERROR_QUIET)
   if(_wrf_nested_python_status EQUAL 0)
+    if(NOT WIN32)
+      # A generated WRFInput whose physical mesh rises 2 m per column, with a small immersed
+      # building and the two-stream ground shadow.  Under an overhead sun only the building
+      # footprint is shaded.  Starting rays at the level-wide minimum ground instead of each
+      # column's ground shades almost every uphill column.
+      set(TEST_NAME WRFInput_IBSEBTerrain)
+      set(TEST_FILES_DIR WRFInput_IBSEBTerrain)
+      setup_test()
+      file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_files/WRFInput_SEBSkinInit/make_wrfinput.py
+        DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      file(COPY ${PROJECT_SOURCE_DIR}/Exec/Tools/erf_plotfile.py DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
+      resolve_test_exe("" "erf_exec" TEST_EXE)
+      set(_log ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log)
+      set(_run "${ERF_TEST_PYTHON} make_wrfinput.py --ibseb-terrain > generate.log && ${TEST_EXE} WRFInput_IBSEBTerrain.i amrex.call_addr2line=0 > ${_log} 2>&1")
+      set(_check "${ERF_TEST_PYTHON} check_ibseb_terrain.py plt2d00000 plt00000")
+      add_test(${TEST_NAME} sh -c "rm -rf plt00000 plt2d00000 && ${_run} && ${_check}")
+      set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 300 PROCESSORS 1
+        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
+        LABELS "regression;ibseb;terrain;wrfinput"
+        ATTACHED_FILES_ON_FAIL "${_log};${CURRENT_TEST_BINARY_DIR}/generate.log")
+      unset(TEST_NAME)
+    endif()
+
     set(TEST_NAME WRFInput_CroppedParent)
     setup_test()
     resolve_test_exe("" "erf_exec" TEST_EXE)
