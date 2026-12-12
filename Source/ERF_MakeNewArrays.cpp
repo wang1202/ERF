@@ -503,8 +503,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
                                                    // sampling marker in a cell - 2 components
 #endif
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_lateral_forcing) {
+    if (solverChoice.custom_binary_lateral_forcing) {
 
         int ncomp_extra = 2;
         int nvars = vars_new[lev].size();
@@ -541,8 +540,7 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
     }
 
 
-    if(solverChoice.init_type == InitType::HindCast and
-        solverChoice.hindcast_surface_bcs)
+    if (solverChoice.custom_binary_surface_forcing)
 
     {
         const MultiFab& src = vars_new[lev][0];
@@ -610,16 +608,23 @@ ERF::init_stuff (int lev, const BoxArray& ba, const DistributionMapping& dm,
         topographic_radiation.define_level(lev, ba2d[lev], dm, geom[lev]);
     }
 
-    // Every radiation model needs whole columns; check this level's grids before any of them
-    // sees them
+    // Check column-layout requirements before the affected physics sees this level.
+    check_ibseb_level_grid(lev, ba);
     check_rad_level_grids(lev, ba);
 
-    // Two-stream radiation: the model owns its 2D surface and SEB fields.
+    // Two-stream radiation: the model owns its 2D surface property fields.
     if (solverChoice.rad_type == RadiationType::TwoStream)
     {
         two_stream_rad.define_level(lev, solverChoice.radChoice, solverChoice.rdOcp, ba2d[lev], dm,
-                                    ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm());
+                                    ba, geom[lev].Domain(), solverChoice.rad_feeds_lsm(),
+                                    solverChoice.lsm_type == LandSurfaceType::SLM);
     }
+    // With erf.radiation.seb_enable the force-restore ground owns its own fields, on the
+    // same grids; a no-op without the balance (ForceRestoreLand::active()).
+    force_restore_land.define_level(lev, solverChoice.radChoice, ba2d[lev], dm);
+    // With RRTMGP driving the ground, the down fluxes it holds; unset until RRTMGP's next
+    // call on this level (a no-op otherwise).
+    rrtmgp_land.define_level(lev, ba2d[lev], dm);
 
     //*********************************************************
     // Turbulent perturbation region initialization
@@ -721,8 +726,8 @@ ERF::define_column_kextent (int lev, const BoxArray& ba, const DistributionMappi
 {
     if (grids_are_split_in_z(ba))
     {
-        bool implicit_var   = (solverChoice.implicit_thermal_diffusion ||
-                               solverChoice.implicit_momentum_diffusion);
+        bool implicit_var   = (solverChoice.do_implicit_thermal_diffusion(lev) ||
+                               solverChoice.do_implicit_momentum_diffusion(lev));
         bool implicit_stage = false;
         if (lev < solverChoice.vert_implicit_fac.size()) {
             for (int nrk(0); nrk < solverChoice.vert_implicit_fac[lev].size(); ++nrk) {
@@ -866,7 +871,7 @@ ERF::update_diffusive_arrays (int lev, const BoxArray& ba, const DistributionMap
             }
         }
 
-        if (l_implicit_diff && solverChoice.implicit_momentum_diffusion)
+        if (l_implicit_diff && solverChoice.do_implicit_momentum_diffusion(lev))
         {
             Tau_corr[lev][0] = std::make_unique<MultiFab>( ba13, dm, 1, IntVect(1,1,1) ); // Tau31
             Tau_corr[lev][1] = std::make_unique<MultiFab>( ba23, dm, 1, IntVect(1,1,1) ); // Tau32

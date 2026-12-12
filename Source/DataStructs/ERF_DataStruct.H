@@ -7,6 +7,7 @@
 
 #include <AMReX_ParmParse.H>
 #include <AMReX_Print.H>
+#include <AMReX_String.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_Geometry.H>
 
@@ -25,6 +26,7 @@
 #include "ERF_CanopyTurbStruct.H"
 #include "ERF_MOSTUtils.H"
 #include "ERF_SaturationUtils.H"
+#include "ERF_TerrainReconstruction.H"
 
 /**
  * Enum of possible plotfile types.
@@ -57,7 +59,7 @@ enum TauType {
  */
 AMREX_ENUM(InitType,
     None, Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, ConstantDensity, ConstantDensityLinearTheta,
-    Isentropic, MoistBaseState, HindCast
+    Isentropic, MoistBaseState, CustomBinary
 );
 
 /**
@@ -1055,6 +1057,11 @@ struct SolverChoice {
             amrex::Error("erf.init_type = Real is deprecated; please replace Real by WRFInput");
         } else if ( (init_type_temp_string == "Ideal") || (init_type_temp_string == "ideal") ) {
             amrex::Error("erf.init_type = Ideal is deprecated; please replace Ideal by WRFInput");
+        } else if (amrex::toLower(init_type_temp_string) == "hindcast") {
+            // The former name of CustomBinary, accepted for now
+            amrex::Print() << "WARNING: erf.init_type = HindCast is deprecated; please replace HindCast by CustomBinary" << std::endl;
+            init_type = InitType::CustomBinary;
+            use_real_bcs = false;
         } else {
             pp.query_enum_case_insensitive("init_type",init_type);
             use_real_bcs = ( (init_type == InitType::WRFInput) || (init_type == InitType::Metgrid) );
@@ -1092,7 +1099,7 @@ struct SolverChoice {
         if (found == 0 || init_type == InitType::None) {
             amrex::Print() << "init_type must now be set.  The options are " << std::endl;
             amrex::Print() << " Input_Sounding, NCFile, WRFInput, Metgrid, Uniform, " << std::endl;
-            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or HindCast " << std::endl;
+            amrex::Print() << " ConstantDensity, Isentropic, MoistBaseState, or CustomBinary " << std::endl;
             amrex::Error("Please add a string for init_type to your inputs file or command line");
         }
 
@@ -1180,7 +1187,10 @@ struct SolverChoice {
         pp.queryAdd("use_lagged_delta_rt", use_lagged_delta_rt);
 
         // Average the input z-face heights onto the nodes, or reconstruct our own
-        pp.queryAdd("avg_grid_faces_to_nodes",avg_grid_faces_to_nodes);
+        {
+            std::string const error = read_terrain_reconstruction(pp, terrain_reconstruction);
+            if (!error.empty()) { amrex::Abort(error); }
+        }
 
         // Build the ERF vertical grid from the file's own mean layer-thickness profile,
         // or from a single geometric stretch anchored on the file's first layer?
@@ -1190,22 +1200,27 @@ struct SolverChoice {
         // rather than silently ignoring the setting.
         if (pp.contains("use_wrf_height_grid")) {
             amrex::Abort("erf.use_wrf_height_grid has been renamed. "
-                         "Set erf.avg_grid_faces_to_nodes instead; it carries "
-                         "the same meaning (average the input z-face heights "
-                         "onto the nodes rather than reconstructing them).");
+                         "Set erf.terrain_reconstruction = average instead; it "
+                         "carries the same meaning (average the input z-face "
+                         "heights onto the nodes rather than reconstructing them).");
         }
 
         // Interpolate atmospheric state from coarse level instead of reading from wrfinput
         // when creating a finer level from coarse at a later time?
         pp.queryAdd("interp_atmos_from_coarse", interp_atmos_from_coarse);
 
-        // Rebalance wrf state?
-        pp.queryAdd("rebalance_wrf_input", rebalance_wrf_input);
-
-        // Must rebalance if the nodal heights were reconstructed rather than averaged
-        if (!avg_grid_faces_to_nodes && !rebalance_wrf_input) {
-            amrex::Print() << "Must rebalance when not averaging the input height grid. Setting rebalance_wrf_input to true \n";
-            rebalance_wrf_input = true;
+        // The state read from wrfinput and wrfbdy is always rebalanced; the flag that
+        // turned this off has been removed
+        if (pp.contains("rebalance_wrf_input")) {
+            bool rebalance_wrf_input = true;
+            pp.query("rebalance_wrf_input", rebalance_wrf_input);
+            if (rebalance_wrf_input) {
+                amrex::Print() << "WARNING: erf.rebalance_wrf_input is deprecated and will be ignored; "
+                                  "the WRF state is always rebalanced.\n";
+            } else {
+                amrex::Abort("erf.rebalance_wrf_input = false is no longer supported; the WRF state "
+                             "is always rebalanced.  Remove erf.rebalance_wrf_input from the inputs.");
+            }
         }
 
         // These default to true but are used for unit testing
@@ -1461,6 +1476,9 @@ struct SolverChoice {
 
         // Include Coriolis forcing?
         pp.queryAdd("use_coriolis", use_coriolis);
+        // A CustomBinary file gives the latitude of every column, so Coriolis takes it unless
+        //    the inputs say otherwise
+        if (init_type == InitType::CustomBinary) { variable_coriolis = true; }
         pp.queryAdd("variable_coriolis", variable_coriolis);
 
         // Include four stream radiation approximation
@@ -1672,6 +1690,19 @@ struct SolverChoice {
         if (!(if_cf_mismatch_warning >= zero && if_cf_mismatch_warning <= one)) {
             amrex::Abort("erf.if_cf_mismatch_warning must be in [0, 1] (a spread of solid fractions; 0 turns it off)");
         }
+        // The reflux of the pressure impulse on the coarse/fine faces is gone: the fine level's
+        // coarse/fine faces are filled from the coarse level, and the momentum is not refluxed.
+        // Asking for the reflux stops the run; turning it off is what is done anyway
+        if (pp.contains("momentum_reflux")) {
+            bool momentum_reflux = false;
+            pp.query("momentum_reflux", momentum_reflux);
+            if (momentum_reflux) {
+                amrex::Abort("erf.momentum_reflux has been removed: the momentum on the coarse/fine faces "
+                             "of a fine level is filled from the coarse level and is not refluxed");
+            }
+            amrex::Warning("erf.momentum_reflux has been removed and is ignored");
+        }
+
         // Log-law share of the wall coarse face's flux among its fine sub-faces at the lateral
         // coarse/fine faces (erf-model/ERF#4920): the immersed surface or a surface-layer bottom
         // (checked in check_params); constant dz, not EB terrain. The roughness length defaults
@@ -2055,8 +2086,10 @@ struct SolverChoice {
         }
 
         // erf.radiation_model = TwoStream selects the two-stream model; its
-        // erf.radiation.* sub-options are read only then.
-        radChoice.init_params(rad_type == RadiationType::TwoStream, pp_prefix);
+        // erf.radiation.* sub-options are read only then. With RRTMGP only the
+        // force-restore ground's erf.radiation.seb_* inputs are read (ForceRestoreRRTMGP).
+        radChoice.init_params(rad_type == RadiationType::TwoStream,
+                              rad_type == RadiationType::RRTMGP, pp_prefix);
         // The soil and land-use categories per column from the file feed the two-stream
         // balance's surface moisture. A land-surface or urban model owns the surface, and
         // the balance does not supply the surface's moisture then. Checked here, before any
@@ -2164,6 +2197,9 @@ struct SolverChoice {
                 use_native_shoc = true;
                 read_shoc_transport_modes(shoc_transport_mode, shoc_momentum_transport);
             }
+            if (turbChoice[lev].pbl_owns_vertical_mixing()) {
+                use_pbl_column_mixing = true;
+            }
         }
 
         // Set up the vertical implicit diffusion solve
@@ -2215,41 +2251,62 @@ struct SolverChoice {
             }
         }
 
-        // Handle shoc case -- SHOC owns whatever vertical diffusion the host does not
-        if (uses_shoc_family()) {
-            const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion();
-            const bool host_owns_momentum = host_owns_vertical_momentum_diffusion();
-            if (!host_owns_scalars &&
-                ( (user_set_imp_thermal  && implicit_thermal_diffusion ) ||
-                  (user_set_imp_moisture && implicit_moisture_diffusion) ||
-                  (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
-                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true; "
-                               << "SHOC owns vertical scalar diffusion." << "\n";
-            }
-            if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
-                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true; "
-                               << "SHOC owns vertical momentum diffusion." << "\n";
+        // A PBL scheme with its own column solve (SHOC, MYNN-EDMF with tendency coupling)
+        // owns whatever vertical diffusion the host does not on that level.  The messages
+        // list the levels they apply to, so a deep hierarchy prints each one once.
+        {
+            std::string ignore_scalar_levels, ignore_mom_levels, all_off_levels, partial_levels;
+            int partial_lev = -1;
+            for (int lev = 0; lev <= max_level; ++lev) {
+                if (!turbChoice[lev].pbl_owns_vertical_mixing()) {
+                    continue;
+                }
+                const std::string slev = " " + std::to_string(lev);
+                const bool host_owns_scalars  = host_owns_vertical_scalar_diffusion(lev);
+                const bool host_owns_momentum = host_owns_vertical_momentum_diffusion(lev);
+                if (!host_owns_scalars &&
+                    ( (user_set_imp_thermal  && implicit_thermal_diffusion ) ||
+                      (user_set_imp_moisture && implicit_moisture_diffusion) ||
+                      (user_set_imp_ke       && implicit_ke_diffusion      ) ) ) {
+                    ignore_scalar_levels += slev;
+                }
+                if (!host_owns_momentum && user_set_imp_momentum && implicit_momentum_diffusion) {
+                    ignore_mom_levels += slev;
+                }
+                if (!host_owns_scalars && !host_owns_momentum) {
+                    all_off_levels += slev;
+                } else {
+                    // Only SHOC with erf.shoc.momentum_transport = none gets here, and that
+                    // setting is global, so every such level hands the host the same components
+                    partial_levels += slev;
+                    partial_lev = lev;
+                }
             }
 
-            implicit_thermal_diffusion  = (implicit_thermal_diffusion  && host_owns_scalars);
-            implicit_moisture_diffusion = (implicit_moisture_diffusion && host_owns_scalars);
-            implicit_ke_diffusion       = (implicit_ke_diffusion       && host_owns_scalars);
-            implicit_momentum_diffusion = (implicit_momentum_diffusion && host_owns_momentum);
-
-            // Make the resulting configuration visible in the run log
-            if (!host_owns_scalars && !host_owns_momentum) {
-                amrex::Print() << "Turning off vertical implicit solve for all components since SHOC owns diffusion." << "\n";
-            } else {
-                amrex::Print() << "SHOC hands vertical diffusion of"
-                               << (host_owns_scalars  ? " scalars"  : "")
-                               << (host_owns_momentum ? " momentum" : "")
+            if (!ignore_scalar_levels.empty()) {
+                amrex::Print() << "Ignoring erf.implicit_{thermal,moisture,ke}_diffusion = true at level(s)"
+                               << ignore_scalar_levels << "; the PBL scheme owns vertical scalar diffusion there." << "\n";
+            }
+            if (!ignore_mom_levels.empty()) {
+                amrex::Print() << "Ignoring erf.implicit_momentum_diffusion = true at level(s)"
+                               << ignore_mom_levels << "; the PBL scheme owns vertical momentum diffusion there." << "\n";
+            }
+            // Make the resulting per-level configuration visible in the run log
+            if (!all_off_levels.empty()) {
+                amrex::Print() << "Turning off vertical implicit solve for all components at level(s)"
+                               << all_off_levels << " since the PBL scheme owns diffusion there." << "\n";
+            }
+            if (partial_lev >= 0) {
+                amrex::Print() << "At level(s)" << partial_levels << ", the PBL scheme hands vertical diffusion of"
+                               << (host_owns_vertical_scalar_diffusion(partial_lev)   ? " scalars"  : "")
+                               << (host_owns_vertical_momentum_diffusion(partial_lev) ? " momentum" : "")
                                << " to the host; keeping the vertical implicit solve on (theta = "
-                               << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = "      << implicit_ke_diffusion
-                               << ", momenta = "  << implicit_momentum_diffusion << ")." << "\n";
+                               << do_implicit_thermal_diffusion(partial_lev)
+                               << ", moisture = " << do_implicit_moisture_diffusion(partial_lev)
+                               << ", tke = "      << do_implicit_ke_diffusion(partial_lev)
+                               << ", momenta = "  << do_implicit_momentum_diffusion(partial_lev) << ")." << "\n";
             }
-        } // uses_shoc_family
+        }
 
         // Do not allow implicit vertical diff if user turns it off
         bool do_vert_implicit = true;
@@ -2308,26 +2365,44 @@ struct SolverChoice {
         }
 
         // The EB diffusion path adds no buoyancy, shear or dissipation source for
-        // a prognostic TKE closure
+        // a prognostic TKE closure, and does not carry nonlocal PBL countergradient fluxes
         if (terrain_type == TerrainType::EB) {
             for (int lev = 0; lev <= max_level; lev++) {
                 if (turbChoice[lev].use_keqn) {
                     amrex::Error("erf.terrain_type = EB cannot be used with erf.les_type = Deardorff "
                                  "or erf.rans_type = kEqn: the EB diffusion path has no TKE sources");
                 }
+                const bool theta_cg = turbChoice[lev].uses_theta_countergradient();
+                const bool moist_cg = turbChoice[lev].uses_moisture_countergradient();
+                const bool mom_cg   = turbChoice[lev].uses_momentum_countergradient();
+                if (theta_cg || moist_cg || mom_cg) {
+                    const std::string cg_opt = (turbChoice[lev].pbl_type == PBLType::YSU)
+                                             ? "erf.enable_ysu_countergradient"
+                                             : "erf.enable_mrf_countergradient";
+                    amrex::Abort(cg_opt + " is not supported with erf.terrain_type = EB at level " +
+                                 std::to_string(lev) +
+                                 ": the EB diffusion path does not carry countergradient fluxes");
+                }
             }
         }
 
-        // Do not allow implicit vertical diff when all the components are false
-        if (!implicit_thermal_diffusion  &&
-            !implicit_moisture_diffusion &&
-            !implicit_ke_diffusion       &&
-            !implicit_momentum_diffusion) {
-            amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off; turning off vertical implicit solve." << std::endl;
+        // Do not allow implicit vertical diff on levels where all components are false
+        {
+            std::string all_off_levels;
             for (int lev = 0; lev <= max_level; lev++) {
-                vert_implicit_fac[lev][0] = zero;
-                vert_implicit_fac[lev][1] = zero;
-                vert_implicit_fac[lev][2] = zero;
+                if (!do_implicit_thermal_diffusion(lev)  &&
+                    !do_implicit_moisture_diffusion(lev) &&
+                    !do_implicit_ke_diffusion(lev)       &&
+                    !do_implicit_momentum_diffusion(lev)) {
+                    all_off_levels += " " + std::to_string(lev);
+                    vert_implicit_fac[lev][0] = zero;
+                    vert_implicit_fac[lev][1] = zero;
+                    vert_implicit_fac[lev][2] = zero;
+                }
+            }
+            if (!all_off_levels.empty()) {
+                amrex::Print() << "Thermal, moisture, KE, and momentum diffusion are all turned off at level(s)"
+                               << all_off_levels << "; turning off vertical implicit solve there." << std::endl;
             }
         }
 
@@ -2381,79 +2456,136 @@ struct SolverChoice {
                          "erf.mean_vars_reset_mode = 'time'");
         }
 
-        pp.queryAdd("hindcast_lateral_forcing", hindcast_lateral_forcing);
-
-        // The hindcast latitude comes with the lateral-forcing data; without it, Coriolis
-        // takes the variable or constant latitude instead, so say which
-        if (init_type == InitType::HindCast && use_coriolis && !hindcast_lateral_forcing) {
-            if (variable_coriolis) {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the variable latitude (erf.variable_coriolis)" << std::endl;
-            } else {
-                amrex::Print() << "WARNING: erf.init_type = hindcast without erf.hindcast_lateral_forcing:"
-                               << " Coriolis uses the constant erf.latitude"
-                               << (pp.contains("latitude") ? "" : ", which is not set (default 90 degrees)")
-                               << std::endl;
+        // The inputs of the custom binary forcing, under erf.custom_binary.<name>, or (deprecated)
+        //    under their former names erf.hindcast_<...>; giving both stops the run
+        amrex::ParmParse pp_cb("erf.custom_binary");
+        auto query_custom_binary = [&] (const char* name, const char* old_name, auto& val) {
+            const bool has_new = pp_cb.contains(name);
+            const bool has_old = pp.contains(old_name);
+            if (has_new && has_old) {
+                amrex::Error(std::string("ERROR: erf.custom_binary.") + name +
+                             " is also given under its former name erf." + old_name);
             }
+            if (has_old) {
+                amrex::Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                               << "erf.custom_binary." << name << std::endl;
+                pp.query(old_name, val);
+            } else {
+                pp_cb.queryAdd(name, val);
+            }
+        };
+
+        query_custom_binary("lateral_forcing", "hindcast_lateral_forcing", custom_binary_lateral_forcing);
+
+        // The file of a CustomBinary run gives the latitude of every column; say so if Coriolis
+        //    has been told not to use it
+        if (init_type == InitType::CustomBinary && use_coriolis && !variable_coriolis) {
+            amrex::Print() << "WARNING: erf.init_type = CustomBinary with erf.variable_coriolis = false:"
+                           << " Coriolis uses the constant erf.latitude, not the latitude of the file"
+                           << (pp.contains("latitude") ? "" : ", and erf.latitude is not set (default 90 degrees)")
+                           << std::endl;
         }
 
-        if (hindcast_lateral_forcing) {
-            pp.queryAdd("hindcast_boundary_data_dir", hindcast_boundary_data_dir);
+        if (custom_binary_lateral_forcing) {
+            query_custom_binary("boundary_data_dir", "hindcast_boundary_data_dir", custom_binary_boundary_data_dir);
 
-            if(hindcast_boundary_data_dir.empty()) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_boundary_data_dir' for boundary data for lateral forcing");
+            if(custom_binary_boundary_data_dir.empty()) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.boundary_data_dir' for boundary data for lateral forcing");
             }
-            pp.queryAdd("hindcast_data_interval_in_hrs", hindcast_data_interval_in_hrs);
-            if(hindcast_data_interval_in_hrs < zero) {
-                amrex::Error("ERROR: Input parameter 'erf.hindcast_data_interval_in_hrs' which is the time interval between the "
+            query_custom_binary("data_interval_in_hrs", "hindcast_data_interval_in_hrs", custom_binary_data_interval_in_hrs);
+            if(custom_binary_data_interval_in_hrs < zero) {
+                amrex::Error("ERROR: Input parameter 'erf.custom_binary.data_interval_in_hrs' which is the time interval between the "
                              "data files is either missing or set to less than zero");
             }
-            pp.queryAdd("hindcast_lateral_sponge_strength", hindcast_lateral_sponge_strength);
-            pp.queryAdd("hindcast_lateral_sponge_length", hindcast_lateral_sponge_length);
+            query_custom_binary("lateral_sponge_strength", "hindcast_lateral_sponge_strength", custom_binary_lateral_sponge_strength);
+            query_custom_binary("lateral_sponge_length", "hindcast_lateral_sponge_length", custom_binary_lateral_sponge_length);
 
-            pp.queryAdd("hindcast_zhi_sponge_length", hindcast_zhi_sponge_length);
-            pp.queryAdd("hindcast_zhi_sponge_strength", hindcast_zhi_sponge_strength);
+            query_custom_binary("zhi_sponge_length", "hindcast_zhi_sponge_length", custom_binary_zhi_sponge_length);
+            query_custom_binary("zhi_sponge_strength", "hindcast_zhi_sponge_strength", custom_binary_zhi_sponge_strength);
 
-            pp.queryAdd("hindcast_zhi_sponge_damping", hindcast_zhi_sponge_damping);
+            query_custom_binary("zhi_sponge_damping", "hindcast_zhi_sponge_damping", custom_binary_zhi_sponge_damping);
 
-            if (hindcast_lateral_forcing and hindcast_lateral_sponge_strength < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_lateral_sponge_strength' or it is specified to be less than zero");
+            if (custom_binary_lateral_forcing and custom_binary_lateral_sponge_strength < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.lateral_sponge_strength' or it is specified to be less than zero");
             }
 
-            if (hindcast_lateral_forcing and hindcast_lateral_sponge_length < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_lateral_sponge_length' or it is specified to be less than zero");
+            if (custom_binary_lateral_forcing and custom_binary_lateral_sponge_length < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.lateral_sponge_length' or it is specified to be less than zero");
             }
 
-            if (hindcast_zhi_sponge_damping and hindcast_zhi_sponge_length < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_zhi_sponge_length' or it is specified to be less than zero");
+            if (custom_binary_zhi_sponge_damping and custom_binary_zhi_sponge_length < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.zhi_sponge_length' or it is specified to be less than zero");
             }
 
-            if (hindcast_zhi_sponge_damping and hindcast_zhi_sponge_strength < zero) {
-                amrex::Error("ERROR: Missing input parameter 'erf.hindcast_zhi_sponge_strength' or it is specified to be less than zero");
+            if (custom_binary_zhi_sponge_damping and custom_binary_zhi_sponge_strength < zero) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.zhi_sponge_strength' or it is specified to be less than zero");
             }
         }
 
-        pp.queryAdd("hindcast_surface_bcs", hindcast_surface_bcs);
-        if(hindcast_surface_bcs) {
-            pp.queryAdd("hindcast_surface_data_dir", hindcast_surface_data_dir);
+        // The lateral forcing and the real-data boundary conditions of a wrfbdy or met_em file
+        //    would both drive the lateral boundaries
+        if (custom_binary_lateral_forcing && use_real_bcs) {
+            amrex::Error("ERROR: 'erf.custom_binary.lateral_forcing' cannot be used with the real-data lateral "
+                         "boundary conditions; set erf.use_real_bcs = false");
         }
 
-        pp.queryAdd("io_hurricane_eye_tracker", io_hurricane_eye_tracker);
+        query_custom_binary("surface_forcing", "hindcast_surface_bcs", custom_binary_surface_forcing);
+        if(custom_binary_surface_forcing) {
+            // What a disagreement between the run's own land mask (WRFInput, Metgrid) and the
+            //    surface files' does
+            pp_cb.queryAdd("mask_check", custom_binary_mask_check);
+            if (custom_binary_mask_check != "abort" && custom_binary_mask_check != "warn" &&
+                custom_binary_mask_check != "off") {
+                amrex::Error("ERROR: erf.custom_binary.mask_check must be abort, warn or off");
+            }
+            query_custom_binary("surface_data_dir", "hindcast_surface_data_dir", custom_binary_surface_data_dir);
+            if (custom_binary_surface_data_dir.empty()) {
+                amrex::Error("ERROR: Missing input parameter 'erf.custom_binary.surface_data_dir' for the surface data");
+            }
+            // The surface files are one every erf.custom_binary.data_interval_in_hrs, as the
+            //    lateral-forcing files are, with or without lateral forcing (which has read it)
+            if (!custom_binary_lateral_forcing) {
+                query_custom_binary("data_interval_in_hrs", "hindcast_data_interval_in_hrs", custom_binary_data_interval_in_hrs);
+            }
+            if (custom_binary_data_interval_in_hrs <= zero) {
+                amrex::Error("ERROR: Input parameter 'erf.custom_binary.data_interval_in_hrs' which is the time interval between the "
+                             "data files is either missing or not positive");
+            }
+        }
+
+        // The hurricane eye tracker, under erf.hurricane_tracker.<name> (beside the keys of the
+        //    hurricane_tracker refinement indicator), or (deprecated) under its former names
+        amrex::ParmParse pp_ht("erf.hurricane_tracker");
+        auto query_tracker = [&] (const char* name, const char* old_name, auto& val) {
+            const bool has_new = pp_ht.contains(name);
+            const bool has_old = pp.contains(old_name);
+            if (has_new && has_old) {
+                amrex::Error(std::string("ERROR: erf.hurricane_tracker.") + name +
+                             " is also given under its former name erf." + old_name);
+            }
+            if (has_old) {
+                amrex::Print() << "WARNING: erf." << old_name << " is deprecated; please replace it by "
+                               << "erf.hurricane_tracker." << name << std::endl;
+                pp.query(old_name, val);
+            } else {
+                pp_ht.queryAdd(name, val);
+            }
+        };
+        query_tracker("output", "io_hurricane_eye_tracker", io_hurricane_eye_tracker);
         if (io_hurricane_eye_tracker) {
-            pp.queryAdd("hurricane_eye_latitude", hurricane_eye_latitude);
-            pp.queryAdd("hurricane_eye_longitude", hurricane_eye_longitude);
+            query_tracker("eye_latitude", "hurricane_eye_latitude", hurricane_eye_latitude);
+            query_tracker("eye_longitude", "hurricane_eye_longitude", hurricane_eye_longitude);
             if(hurricane_eye_latitude == amrex::Real(-1e10) or hurricane_eye_longitude == amrex::Real(-1e10)) {
-                amrex::Error("ERROR: You are using 'erf.io_hurricane_eye_tracker' to write out the files that track the eye of the hurricane"
-                              " but have not provided the initial location of the eye of the hurricane to be tracked. There has to be two"
-                              " options in the inputs - erf.hurricane_eye_latitude and erf.hurricane_eye_longitude that gives an approximate"
-                              " location of the eye in the initial condition");
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' writes out the files that track the eye of the hurricane,"
+                             " and needs its approximate location in the initial condition:"
+                             " erf.hurricane_tracker.eye_latitude and erf.hurricane_tracker.eye_longitude");
             }
-            // With init_type = hindcast the tracker takes latitude and longitude from the
-            // forecast state, which exists only with lateral forcing
-            if (init_type == InitType::HindCast && !hindcast_lateral_forcing) {
-                amrex::Error("ERROR: 'erf.io_hurricane_eye_tracker' with erf.init_type = hindcast needs"
-                             " erf.hindcast_lateral_forcing = true: the tracker reads latitude and longitude"
-                             " from the forecast state, which only lateral forcing provides");
+            // The tracker reads the latitude and longitude of each column, which only these
+            // initializations give
+            if (init_type != InitType::WRFInput && init_type != InitType::Metgrid &&
+                init_type != InitType::CustomBinary) {
+                amrex::Error("ERROR: 'erf.hurricane_tracker.output' needs the latitude and longitude of each"
+                             " column: erf.init_type must be WRFInput, Metgrid or CustomBinary");
             }
         }
 
@@ -2702,10 +2834,17 @@ struct SolverChoice {
             }
             // The momentum solves carry most of the stiffness; with them explicit the option
             // treats only the scalar metric terms implicitly
-            if (!implicit_momentum_diffusion) {
+            std::string explicit_mom_levels;
+            for (int lev = 0; lev <= max_level; lev++) {
+                if (!do_implicit_momentum_diffusion(lev)) {
+                    explicit_mom_levels += " " + std::to_string(lev);
+                }
+            }
+            if (!explicit_mom_levels.empty()) {
                 amrex::Print() << "WARNING: erf.implicit_terrain_metric = true with "
-                               << "erf.implicit_momentum_diffusion = false: the momentum terrain-metric "
-                               << "terms stay explicit; only the scalars are treated implicitly" << std::endl;
+                               << "implicit momentum diffusion off at level(s)" << explicit_mom_levels
+                               << ": there the momentum terrain-metric terms stay explicit; only the "
+                               << "scalars are treated implicitly" << std::endl;
             }
         } else if (mesh_type == MeshType::VariableDz) {
             // On a terrain-fitted mesh the projected horizontal stresses carry K_h, and their
@@ -2728,25 +2867,6 @@ struct SolverChoice {
                                << "erf.implicit_terrain_metric = true, or erf.smag2d_slope_limiter = true "
                                << "for Smagorinsky2D; erf.diffusive_dt_check reports the limit."
                                << std::endl;
-            }
-        }
-
-        // Countergradient validation: ensure required implicit diffusion is enabled
-        for (int lev = 0; lev <= max_level; lev++) {
-            if (turbChoice[lev].enable_mrf_countergradient) {
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                    vert_implicit_fac[lev][0] > zero ||
-                    vert_implicit_fac[lev][1] > zero ||
-                    vert_implicit_fac[lev][2] > zero,
-                    "enable_mrf_countergradient requires vert_implicit_fac > 0");
-                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                    implicit_thermal_diffusion,
-                    "enable_mrf_countergradient requires implicit_thermal_diffusion = true");
-                if (moisture_type != MoistureType::None) {
-                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                        implicit_moisture_diffusion,
-                        "enable_mrf_countergradient with moisture requires implicit_moisture_diffusion = true");
-                }
             }
         }
 
@@ -2797,17 +2917,17 @@ struct SolverChoice {
                 vert_implicit_fac[lev][1] > zero ||
                 vert_implicit_fac[lev][2] > zero)
             {
-                amrex::Print() << " (theta = " << implicit_thermal_diffusion
-                               << ", moisture = " << implicit_moisture_diffusion
-                               << ", tke = " << implicit_ke_diffusion
-                               << ", momenta = " << implicit_momentum_diffusion;
+                amrex::Print() << " (theta = " << do_implicit_thermal_diffusion(lev)
+                               << ", moisture = " << do_implicit_moisture_diffusion(lev)
+                               << ", tke = " << do_implicit_ke_diffusion(lev)
+                               << ", momenta = " << do_implicit_momentum_diffusion(lev);
                 if (implicit_terrain_metric) {
                     amrex::Print() << "; terrain metric implicit";
                 }
                 amrex::Print() << ")";
             }
+            amrex::Print() << std::endl;
         }
-        amrex::Print() << std::endl;
         amrex::Print() << "use_coriolis                : " << use_coriolis << std::endl;
         amrex::Print() << "use_gravity                 : " << use_gravity << std::endl;
 
@@ -3177,9 +3297,6 @@ struct SolverChoice {
     // This defaults to true but can be set to false for moving terrain cases only
     bool        use_lagged_delta_rt   = true;
 
-    // Flag to rebalance states from wrfinput and wrfbdy
-    bool        rebalance_wrf_input   = true;
-
     // Constants
     amrex::Real gravity;
     amrex::Real c_p = Cp_d; // specific heat at constant pressure for dry air [J/(kg-K)]
@@ -3233,6 +3350,7 @@ struct SolverChoice {
 
     // Should we use SHOC?
     bool use_native_shoc = false;
+    bool use_pbl_column_mixing = false; // some level's PBL scheme mixes vertically itself
 
     // Native shoc transport mode
     ShocTransportMode     shoc_transport_mode     = ShocTransportMode::StateUpdate;
@@ -3396,23 +3514,122 @@ struct SolverChoice {
     }
 
     /**
-     * @brief Test whether the host owns momentum diffusion.
-     * @return True if ERF dycore does vertical diffusion of momentum.
+     * @brief Query whether a SHOC-family PBL scheme is active on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if a SHOC-family PBL scheme is active on level @p lev.
+     */
+    bool uses_shoc_family (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return uses_shoc_family();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::uses_shoc_family(lev): level index out of range");
+        return turbChoice[lev].uses_shoc_family();
+    }
+
+    /**
+     * @brief Test whether the host owns momentum diffusion on every level.
+     * @return True if ERF dycore does vertical diffusion of momentum on every level.
      */
     bool host_owns_vertical_momentum_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        if (!turbChoice.empty()) {
+            for (const auto& tc : turbChoice) {
+                const bool host_owns = tc.uses_native_shoc()
+                                     ? shoc_disables_momentum_transport(shoc_momentum_transport)
+                                     : !tc.pbl_owns_vertical_mixing();
+                if (!host_owns) { return false; }
+            }
+            return true;
+        }
+        // MYNN-EDMF's column solve (use_pbl_column_mixing without SHOC) always mixes momentum
+        if (!use_native_shoc) { return !use_pbl_column_mixing; }
         return shoc_disables_momentum_transport(shoc_momentum_transport);
     }
 
     /**
-     * @brief Test whether the host owns scalar diffusion.
-     * @return True if ERF dycore does vertical diffusion of scalars.
+     * @brief Test whether the host owns vertical momentum diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of momentum on level @p lev.
+     */
+    bool host_owns_vertical_momentum_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_momentum_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_momentum_diffusion(lev): level index out of range");
+        if (turbChoice[lev].uses_native_shoc()) {
+            return shoc_disables_momentum_transport(shoc_momentum_transport);
+        }
+        return !turbChoice[lev].pbl_owns_vertical_mixing();
+    }
+
+    /**
+     * @brief Test whether the host owns scalar diffusion on every level.
+     * @return True if ERF dycore does vertical diffusion of scalars on every level.
      */
     bool host_owns_vertical_scalar_diffusion () const noexcept
     {
-        if (!use_native_shoc) { return true;  }
+        if (!turbChoice.empty()) {
+            for (const auto& tc : turbChoice) {
+                if (tc.pbl_owns_vertical_mixing()) { return false; }
+            }
+            return true;
+        }
+        if (!use_native_shoc && !use_pbl_column_mixing) { return true; }
         return false;
+    }
+
+    /**
+     * @brief Test whether the host owns vertical scalar diffusion on a specific level.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True if ERF dycore does vertical diffusion of scalars on level @p lev.
+     */
+    bool host_owns_vertical_scalar_diffusion (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return host_owns_vertical_scalar_diffusion();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::host_owns_vertical_scalar_diffusion(lev): level index out of range");
+        return !turbChoice[lev].pbl_owns_vertical_mixing();
+    }
+
+    /**
+     * @brief Query whether vertical thermal diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_thermal_diffusion (int lev) const
+    {
+        return implicit_thermal_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical moisture diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_moisture_diffusion (int lev) const
+    {
+        return implicit_moisture_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical TKE/KE diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_ke_diffusion (int lev) const
+    {
+        return implicit_ke_diffusion && host_owns_vertical_scalar_diffusion(lev);
+    }
+
+    /**
+     * @brief Query whether vertical momentum diffusion is solved implicitly on level @p lev.
+     */
+    bool do_implicit_momentum_diffusion (int lev) const
+    {
+        return implicit_momentum_diffusion && host_owns_vertical_momentum_diffusion(lev);
     }
 
     /**
@@ -3422,6 +3639,22 @@ struct SolverChoice {
     bool pbl_suppresses_microphysics_condensation () const noexcept
     {
         return uses_shoc_family();
+    }
+
+    /**
+     * @brief Query whether the PBL scheme on a specific level suppresses microphysics condensation.
+     * @param lev AMR level index. Falls back to the global query only when @c turbChoice is empty.
+     * @return True when the PBL scheme on level @p lev owns condensation handling.
+     */
+    bool pbl_suppresses_microphysics_condensation (int lev) const
+    {
+        if (turbChoice.empty()) {
+            return pbl_suppresses_microphysics_condensation();
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            lev >= 0 && lev < static_cast<int>(turbChoice.size()),
+            "SolverChoice::pbl_suppresses_microphysics_condensation(lev): level index out of range");
+        return turbChoice[lev].pbl_suppresses_microphysics_condensation();
     }
 
     /**
@@ -3509,16 +3742,16 @@ struct SolverChoice {
     /** @brief True when the radiation model's outputs feed the land model
      *  (downwelling shortwave, downwelling longwave, solar zenith angle). RRTMGP
      *  writes them for any land model through lsm_output_ptrs; the two-stream
-     *  model writes the broadband three for Noah-MP only
-     *  (TwoStreamRadiation::write_land_forcing), since SLM wants the visible /
-     *  near-infrared direct / diffuse split it does not compute. Both register
+     *  model writes broadband forcing for Noah-MP and partitions its direct and
+     *  diffuse shortwave into visible / near-infrared forcing for SLM. Both register
      *  the outputs in ERF::init_stuff and write them in ERF::advance_radiation;
      *  every site that encodes that rule must use this predicate so wiring
      *  another model in (e.g. Simple, which already runs through the interface)
      *  is one edit. */
     [[nodiscard]] bool rad_feeds_lsm () const {
         return (rad_type == RadiationType::RRTMGP) ||
-               (rad_type == RadiationType::TwoStream && lsm_type == LandSurfaceType::NOAHMP);
+               (rad_type == RadiationType::TwoStream &&
+                (lsm_type == LandSurfaceType::NOAHMP || lsm_type == LandSurfaceType::SLM));
     }
 
     // Does an external ocean coupler supply SST? See the query in init_params.
@@ -3560,11 +3793,11 @@ struct SolverChoice {
     // Which approach to nudging the moist variables in the boundary region?
     int bdy_moist_nudge_type = 1;
 
-    // Average the input z-face heights onto the nodes rather than reconstructing them?
-    bool avg_grid_faces_to_nodes {false};
+    // Average the input z-face heights onto the nodes, or reconstruct the surface (and how)?
+    NodalTerrainReconstruction terrain_reconstruction {NodalTerrainReconstruction::Lim4};
 
     // When the ERF mesh is reconstructed rather than taken from the file
-    // (avg_grid_faces_to_nodes = false), build zlevels_stag from the domain-mean
+    // (terrain_reconstruction != Average), build zlevels_stag from the domain-mean
     // layer-thickness profile of the wrfinput file.  Set false to recover the older
     // construction: a single geometric stretch whose first layer is the thickest first
     // layer in the file and whose ratio is solved for so the column reaches z_top.
@@ -3592,13 +3825,14 @@ struct SolverChoice {
     int massflux_klo {0}; // these are updated in ERF.cpp
     int massflux_khi {0};
 
-    std::string hindcast_boundary_data_dir, hindcast_surface_data_dir;
-    amrex::Real hindcast_data_interval_in_hrs = -one;
-    bool hindcast_lateral_forcing = false;
-    bool hindcast_surface_bcs = false;
-    amrex::Real hindcast_lateral_sponge_strength = -one, hindcast_lateral_sponge_length = -one;
-    amrex::Real hindcast_zhi_sponge_strength = -one, hindcast_zhi_sponge_length = -one;
-    bool hindcast_zhi_sponge_damping = false;
+    std::string custom_binary_boundary_data_dir, custom_binary_surface_data_dir;
+    amrex::Real custom_binary_data_interval_in_hrs = -one;
+    bool custom_binary_lateral_forcing = false;
+    bool custom_binary_surface_forcing = false;
+    amrex::Real custom_binary_lateral_sponge_strength = -one, custom_binary_lateral_sponge_length = -one;
+    amrex::Real custom_binary_zhi_sponge_strength = -one, custom_binary_zhi_sponge_length = -one;
+    bool custom_binary_zhi_sponge_damping = false;
+    std::string custom_binary_mask_check = "abort";
 
     bool io_hurricane_eye_tracker = false;
     amrex::Real hurricane_eye_latitude = -1e10, hurricane_eye_longitude = -1e10;
@@ -3794,8 +4028,6 @@ struct SolverChoice {
  * @brief Cap on psi_m in the immersed momentum wall law as a fraction of ln(z/z0) (1: none).
  * @var SolverChoice::use_lagged_delta_rt
  * @brief Whether to use lagged delta terms for moving terrain.
- * @var SolverChoice::rebalance_wrf_input
- * @brief Whether to rebalance states from wrfinput and wrfbdy data.
  * @var SolverChoice::gravity
  * @brief Effective gravitational acceleration.
  * @var SolverChoice::c_p
@@ -3925,26 +4157,28 @@ struct SolverChoice {
  * @brief Lower vertical index for constant-mass-flux forcing.
  * @var SolverChoice::massflux_khi
  * @brief Upper vertical index for constant-mass-flux forcing.
- * @var SolverChoice::hindcast_boundary_data_dir
- * @brief Directory containing hindcast lateral boundary data.
- * @var SolverChoice::hindcast_surface_data_dir
- * @brief Directory containing hindcast surface boundary data.
- * @var SolverChoice::hindcast_data_interval_in_hrs
- * @brief Time interval between hindcast data files [hr].
- * @var SolverChoice::hindcast_lateral_forcing
- * @brief Whether hindcast lateral forcing is enabled.
- * @var SolverChoice::hindcast_surface_bcs
- * @brief Whether hindcast surface boundary conditions are enabled.
- * @var SolverChoice::hindcast_lateral_sponge_strength
- * @brief Strength of the hindcast lateral sponge layer.
- * @var SolverChoice::hindcast_lateral_sponge_length
- * @brief Length of the hindcast lateral sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_strength
- * @brief Strength of the upper hindcast sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_length
- * @brief Length of the upper hindcast sponge layer.
- * @var SolverChoice::hindcast_zhi_sponge_damping
- * @brief Whether upper-boundary hindcast sponge damping is enabled.
+ * @var SolverChoice::custom_binary_boundary_data_dir
+ * @brief Directory containing lateral-forcing data (custom binary files).
+ * @var SolverChoice::custom_binary_surface_data_dir
+ * @brief Directory containing surface data (custom binary files).
+ * @var SolverChoice::custom_binary_data_interval_in_hrs
+ * @brief Time interval between custom binary data files [hr].
+ * @var SolverChoice::custom_binary_lateral_forcing
+ * @brief Whether lateral forcing from custom binary files is enabled.
+ * @var SolverChoice::custom_binary_surface_forcing
+ * @brief Whether the surface layer takes the SST and land mask of the custom binary surface files.
+ * @var SolverChoice::custom_binary_lateral_sponge_strength
+ * @brief Strength of the lateral sponge toward the custom binary data.
+ * @var SolverChoice::custom_binary_lateral_sponge_length
+ * @brief Length of the lateral sponge toward the custom binary data.
+ * @var SolverChoice::custom_binary_zhi_sponge_strength
+ * @brief Strength of the upper sponge of custom binary forcing.
+ * @var SolverChoice::custom_binary_zhi_sponge_length
+ * @brief Length of the upper sponge of custom binary forcing.
+ * @var SolverChoice::custom_binary_zhi_sponge_damping
+ * @brief Whether upper sponge damping of custom binary forcing is enabled.
+ * @var SolverChoice::custom_binary_mask_check
+ * @brief What a disagreement between the run's own land mask and the custom binary surface files' does: abort, warn or off.
  * @var SolverChoice::io_hurricane_eye_tracker
  * @brief Whether hurricane-eye tracking output is enabled.
  * @var SolverChoice::hurricane_eye_latitude

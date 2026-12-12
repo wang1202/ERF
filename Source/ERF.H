@@ -88,8 +88,10 @@
 #endif
 #include "ERF_Urban.H"
 #include "ERF_TwoStreamRadiation.H"
+#include "ERF_ForceRestoreRRTMGP.H"
 #include "ERF_WRFSurfaceFields.H"
 #include "ERF_Plotfile2DCloudOptics.H"
+#include "ERF_Plotfile2DCloudyPBL.H"
 
 #ifdef ERF_USE_WINDFARM
 #include "ERF_WindFarm.H"
@@ -103,6 +105,7 @@
 #include <ERF_RadiationModels.H>
 
 #include "ERF_ShocDriver.H"
+#include "ERF_MYNNEDMFState.H"
 #include "AuxiliaryState/ERF_AuxiliaryInertTracer.H"
 
 #include <iostream>
@@ -315,7 +318,6 @@ public:
 
     // Tag cells in a given box
     void read_box_for_refinement   (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box);
-    void update_box_for_refinement (std::string& ref_prefix, int& lev_for_box, amrex::RealBox& real_box, const double time);
     void refinement_box_offset     (const std::string& ref_prefix, const double time,
                                     amrex::Real& offset_x, amrex::Real& offset_y);
 
@@ -428,6 +430,8 @@ public:
 
     // Initialize multilevel data after MultiBlock
     void InitData_post ();
+    /** Stop if a lateral face that reads a dirichlet_file has terrain on it (#5391) */
+    void check_dirichlet_file_faces ();
 
     // Interpolate 2D arrays lat_m, lon_m, sinPhi, cosPhi
     void Interp2DArrays (int lev, const amrex::BoxArray& my_ba2d, const amrex::DistributionMapping& my_dm);
@@ -489,24 +493,18 @@ public:
                                           const amrex::Vector<int>& cons_comps,
                                           const amrex::Vector<amrex::MultiFab*>& mom);
 
+    // Add the implicit part of the vertical diffusive fluxes that the implicit solves of a
+    // refluxed RK stage applied to the flux registers.  Public because it launches device
+    // lambdas (CUDA requires it)
+    void AddImplicitVerticalFluxesToRegisters (int level, int nrk, amrex::Real slow_dt,
+                                               const amrex::MultiFab& cons,
+                                               const amrex::Vector<int>& comps,
+                                               amrex::YAFluxRegister* fr_as_crse,
+                                               amrex::YAFluxRegister* fr_as_fine);
+
     // Average the coarse level's recorded coarse/fine face fluxes over one substep of level lev
     // (ERF_CFFluxHistory.cpp).  Public because it launches device lambdas (CUDA requires it)
     void cf_flux_history_targets (int lev, amrex::Real t_beg, amrex::Real t_end);
-
-    // The reflux of the pressure impulse on the coarse/fine faces normal to the momentum
-    // (ERF_MomentumReflux.cpp, erf.momentum_reflux).  Public because they launch device lambdas
-    // (CUDA requires it)
-    bool momentum_reflux_enabled () const;
-    amrex::MultiFab* momentum_reflux_pressure (int lev);
-    void momentum_reflux_add_slow (int lev, amrex::MultiFab& P, const amrex::MultiFab& cons,
-                                   const amrex::MultiFab& p0, const amrex::MultiFab& qt,
-                                   bool moist, amrex::Real dt_stage);
-    void momentum_reflux (int crse_lev);
-    void momentum_reflux_add_sources (int lev, amrex::MultiFab& xmom_src, amrex::MultiFab& ymom_src);
-    void momentum_reflux_reset ();
-    // The impulse still to be given, to and from a checkpoint
-    void write_momentum_reflux_checkpoint (const std::string& checkpointname) const;
-    void read_momentum_reflux_checkpoint (int lev);
 
     void WriteMyEBSurface ();
 
@@ -637,7 +635,8 @@ public:
                            amrex::MultiFab& /*dJ_sub*/, amrex::MultiFab& znd_sub,
                            const amrex::MultiFab& mfux_sub, const amrex::MultiFab& mfvy_sub);
 
-    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain);
+    void ImposeBCsOnPhi (int lev, amrex::MultiFab& phi, const amrex::Box& subdomain,
+                         bool terrain_extrap = false);
 
     // Init (NOT restart or regrid)
     void init_only (int lev, double time);
@@ -683,6 +682,9 @@ public:
     //! reach both domain ends but are cut in z, since its radiation is then interpolated
     //! from the parent.
     void check_rad_level_grids (int lev, const amrex::BoxArray& ba);
+
+    //! Reject a z-split level before any arrays or physics that IBSEB needs are initialized.
+    void check_ibseb_level_grid (int lev, const amrex::BoxArray& ba) const;
 
     //! Fill a newly built level's two-stream SEB state from its parent
     void fill_seb_from_coarse (int lev);
@@ -731,6 +733,14 @@ public:
     //! runs (without the input).
     amrex::MultiFab apply_seb_roughness_map (int lev);
 
+    //! With erf.radiation.seb_snow_roughness, give the land columns of level lev the
+    //! roughness length with snow (Douville et al. 1995, Eqs. 9-10): the snow-free roughness
+    //! (the map of apply_seb_roughness_map, or the one land roughness) blended with the snow
+    //! roughness by the level's snow water equivalent. Called before each update of the zlo
+    //! surface layer's fluxes, so also at the start, after a restart and after a regrid. A
+    //! level that runs no ground balance keeps the snow-free roughness.
+    void set_surface_layer_snow_roughness (int lev, bool after_restart = false);
+
     //! The start-up checks of erf.most.roughness_type_land = vegetation_table, then
     //! apply_seb_roughness_map with a report of the range; called once per level from
     //! InitData_post, after the surface layers are made (and the checkpoint is read)
@@ -748,6 +758,11 @@ public:
 
     //! check_seb_surface_layer has run
     bool m_seb_surface_layer_checked = false;
+
+    //! Per level, for set_surface_layer_snow_roughness: bit 1 when the "no ground balance,
+    //! snow-free roughness" warning has been printed, bit 2 when the snow roughness length
+    //! has been checked against the reference height
+    amrex::Vector<int> m_snow_roughness_level_seen;
 
     //! Per level: the "takes its radiation from its parent, no skin coupling" warning
     //! of set_surface_layer_skin has been printed since the level last coupled
@@ -903,9 +918,10 @@ public:
     volWgtColumnSum (int lev, const amrex::MultiFab& mf, int comp,
                      amrex::MultiFab& mf_2d, const amrex::MultiFab& dJ);
 
-    // Decide if it is time to take an action
+    // Decide if it is time to take an action; no action is taken before action_start_time
     static bool is_it_time_for_action (int nstep, double time, double dt,
-                                       int action_interval, double action_per);
+                                       int action_interval, double action_per,
+                                       double action_start_time = 0.0);
 
     // Make a new level using provided BoxArray and DistributionMapping and
     // fill with interpolated coarse level data.
@@ -1242,6 +1258,8 @@ public:
 
     // Immersed-boundary surface energy balance (Source/ImmersedBoundarySEB)
     void init_ibseb ();
+    void ibseb_rebuild_after_regrid (const std::vector<IBFaceSet::RegridState>& old_state);
+    void ibseb_request_two_stream_canopy ();
     void ibseb_check_refined_levels () const;
     void ibseb_check_sun_matches_two_stream () const;
     void ibseb_check_two_stream_provider () const;
@@ -1273,6 +1291,15 @@ public:
                                      const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
                                      amrex::Vector<amrex::Vector<amrex::MultiFab>>& forecast_state);
 
+    void FillFromCustomBinaryFile (const int lev,
+                                   const std::string& filename,
+                                   const std::unique_ptr<amrex::MultiFab>& z_phys_nd,
+                                   amrex::MultiFab& cons,
+                                   amrex::MultiFab& xvel,
+                                   amrex::MultiFab& yvel,
+                                   amrex::MultiFab& zvel,
+                                   amrex::MultiFab& latlon);
+
     void FillSurfaceStateMultiFabs (const int lev,
                                     const std::string& filename,
                                     amrex::Vector<amrex::MultiFab>& surface_state);
@@ -1287,6 +1314,11 @@ public:
                                    const double time,
                                    amrex::Vector<std::unique_ptr<amrex::MultiFab>>& z_phys_nd,
                                    bool regrid_forces_file_read);
+
+    // Copy the time-interpolated SST and land-sea mask of the custom binary surface files
+    //    into sst_lev and lmask_lev of level lev, where the surface layer reads them; with
+    //    check_mask, compare the file's mask with the run's own where it has one
+    void apply_custom_binary_surface_data (int lev, bool check_mask);
 
     void create_background_state_for_ensemble (int lev,
                                                amrex::MultiFab& mf_cc_pert,
@@ -1304,6 +1336,8 @@ public:
     void ComputeAndWriteEnsemblePerturbations (const int da_iter);
 
     void PerformDataAssimilation (int da_iter);
+
+    void SpreadSkillConsistencyCheck_Idealized ();
 
     void SetDirsForPlotfilesAndCheckpointsForDA (const int da_iter, const int ens_no);
 
@@ -1414,6 +1448,10 @@ public:
     // to rebuild a base state would abort in init_base_state_from_wrfinput.
     void restore_base_state_params_on_restart ();
 #endif // ERF_USE_NETCDF
+
+    // The state and the base state of a CustomBinary run from erf.custom_binary.init_file
+    //    (see ERF_InitFromCustomBinary.cpp)
+    void init_from_custom_binary (int lev, double elapsed_time);
 
 #ifdef ERF_USE_WINDFARM
     void init_windfarm (int lev);
@@ -1533,6 +1571,28 @@ public:
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_east;
     std::unique_ptr<amrex::MultiFab>  m_coupled_current_north;
     std::unique_ptr<amrex::iMultiFab> m_coupled_current_valid;
+
+    // The coupled fields above on each level above 0 (entry 0 unused), on ba2d[lev], copied
+    // from the level below after each exchange and each regrid: the coupler exchanges on
+    // level 0 only.
+    // Borrowed by the SurfaceLayer like the level-0 fields.
+    struct CoupledSurfaceFieldsOnLevel {
+        std::unique_ptr<amrex::MultiFab>  sst;
+        std::unique_ptr<amrex::iMultiFab> sst_valid;
+        std::unique_ptr<amrex::MultiFab>  current_east;
+        std::unique_ptr<amrex::MultiFab>  current_north;
+        std::unique_ptr<amrex::iMultiFab> current_valid;
+        std::unique_ptr<amrex::MultiFab>  cos_alpha;
+        std::unique_ptr<amrex::MultiFab>  sin_alpha;
+    };
+    amrex::Vector<CoupledSurfaceFieldsOnLevel> m_coupled_fine;
+    CoupledSurfaceFieldsOnLevel& CoupledFieldsOnLevel (int lev);
+    // Copies the coupler's level-0 surface current and SST to every level above 0 and hands
+    // them to the SurfaceLayer. Run at each exchange and after each regrid, which makes the
+    // finer levels' surface layer again without them. Only levels lev_min and up are filled:
+    // those below are unchanged since they were last filled.
+    void FillCoupledCurrentOnFinerLevels (int lev_min = 1);
+    void FillCoupledSSTOnFinerLevels (int lev_min = 1);
 
     // One-shot latch so a misconfigured deck says so once rather than every step.
     bool m_warned_coupled_sst_declined = false;
@@ -1840,9 +1900,20 @@ private:
     // The land and soil fields of the wrfinput file that no land model takes (LAI, VEGFRA,
     // TMN, ZNT, ALBEDO, ALBBCK, EMISS, SEAICE, SNOW, SNOWH, TSLB, SMOIS, ZS, DZS), as read at the initial
     // time. Filled by init_from_wrfinput when the two-stream force-restore balance runs
-    // without a land model; empty otherwise. Written to the checkpoint and read back on a
-    // restart; carried onto the new grids by RemakeLevel.
+    // without a land model (reads_wrf_surface_fields); empty otherwise at a start. Written
+    // to the checkpoint and read back on every restart, whatever that run's inputs, so the
+    // fields stay in the checkpoints of a run that does not use them; carried onto the new
+    // grids by RemakeLevel.
     WRFSurfaceFields wrf_surface_fields;
+
+    //! True when wrf_surface_fields is filled from the wrfinput file at a start: the
+    //! two-stream force-restore balance evolves the surface and no land model takes the
+    //! fields
+    [[nodiscard]] bool reads_wrf_surface_fields () const {
+        return (solverChoice.lsm_type == LandSurfaceType::None) &&
+               (solverChoice.rad_type == RadiationType::TwoStream) &&
+               solverChoice.radChoice.seb_prognostic_enable;
+    }
 
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> sinPhi_m, cosPhi_m; // Coriolis factors on the grid
 
@@ -2073,12 +2144,22 @@ private:
     amrex::Real calday = 0.0;
 
     // Two-stream radiation model (erf.radiation_model = TwoStream): owns its
-    // surface and SEB state; every call from ERF is behind a test of
-    // solverChoice.rad_type == RadiationType::TwoStream.
+    // surface property fields and flux diagnostics; every call from ERF is behind
+    // a test of solverChoice.rad_type == RadiationType::TwoStream.
     TwoStreamRadiation two_stream_rad;
+    // The force-restore ground of the surface energy balance (erf.radiation.seb_enable):
+    // its state, forcing, step, diagnostics and checkpoint. The two-stream model drives
+    // it (attached in the constructor), or RRTMGP through rrtmgp_land. ERF's calls do not
+    // test the radiation type: each method is a no-op, and each accessor returns nullptr,
+    // without the balance (force_restore_land.active()).
+    ForceRestoreLand force_restore_land;
+    // RRTMGP as the radiation of the force-restore ground: the down fluxes held between
+    // RRTMGP calls and the ground's net radiation and step (rrtmgp_land.active()).
+    ForceRestoreRRTMGP rrtmgp_land;
     TopographicShading topographic_radiation;
 
     amrex::Vector<std::unique_ptr<ShocDriver>> native_shoc_driver; // Native SHOC model at each level
+    amrex::Vector<std::unique_ptr<mynnedmf::MYNNEDMFState>> mynnedmf_state; // MYNN-EDMF state at each level
 
     bool plot_rad = false;
     int rad_datalog_int = -1;
@@ -2183,14 +2264,6 @@ private:
     };
     amrex::Vector<CFFluxHistory> m_cf_flux_hist;
 
-    // Per level, the time integral of the pressure its x- and y-momenta have seen in each cell
-    // since the start of the coarse step of level 0 (ERF_MomentumReflux.cpp); whether it has been
-    // added to since, and whether the level's grids changed while it was
-    amrex::Vector<amrex::MultiFab> m_mom_reflux_p;
-    amrex::Vector<int> m_mom_reflux_used;
-    amrex::Vector<int> m_mom_reflux_stale;
-    // Per coarse level, the momentum impulse on its coarse/fine faces (x and y) still to be given
-    amrex::Vector<std::array<amrex::MultiFab,2>> m_mom_reflux_src;
     static bool cf_flux_history_enabled ();
     bool cf_flux_history_active (int crse_lev) const;
     CFFluxHistory& cf_flux_history (int lev);
@@ -2294,6 +2367,8 @@ private:
     // Per face: whether its Dirichlet theta comes from a dirichlet_file, and in which form
     // (0: not from a file, 1: the file holds rho*theta, 2: the file holds theta)
     amrex::Array<int, AMREX_SPACEDIM*2> m_th_file_face = {{0}};
+    // Per face: whether it reads a <face>.dirichlet_file (checked in InitData_post)
+    amrex::Array<bool, AMREX_SPACEDIM*2> m_dirichlet_file_face = {{false}};
     // Per conserved BC component and face: 1 where an anelastic or pseudo-incompressible inflow or inflow_outflow face
     // was given a primitive value (<face>.theta, scalar, qv, qc, KE).  m_bc_extdir_vals then
     // holds that primitive value, made conserved with the interior density
@@ -2501,6 +2576,10 @@ private:
     // are printed once, when a Plot2D stream or a station first needs them
     plotfile2d::CloudOpticsParameters cloud_optics_parameters;
     bool cloud_optics_parameters_printed = false;
+    // erf.plot2d.cloudy_pbl.*, read and checked at startup; the resolved values
+    // are printed once, when a Plot2D stream first needs them
+    plotfile2d::CloudyPBLParameters cloudy_pbl_parameters;
+    bool cloudy_pbl_parameters_printed = false;
     // Raw conserved-state names in component order; the list and its
     // name-to-component map live together in IO/ERF_PlotfileSelection.H
     const amrex::Vector<std::string> cons_names = erf_plotfile::plot3d_conserved_state_names();
@@ -2545,6 +2624,11 @@ private:
                                                     "wqls_sec", "wthv_sec", "w_sec",
                                                     "thl_sec", "qw_sec", "qwthl_sec", "wthl_sec", "wqw_sec", "w3",
                                                     "brunt", "isotropy", "shear_prod", "buoy_prod", "diss_tke",
+                                                    // MYNN-EDMF diagnostics (subgrid clouds; plumes with erf.mynnedmf.diagnostics)
+                                                    "mynn_cldfrac", "mynn_qc_bl", "mynn_qi_bl",
+                                                    "mynn_edmf_a", "mynn_edmf_w", "mynn_edmf_qt", "mynn_edmf_thl", "mynn_edmf_qc",
+                                                    "mynn_uw", "mynn_vw", "mynn_wthl", "mynn_wqv",
+                                                    "mynn_ztop", "mynn_maxmf",
                                                     // wall distance
                                                     "walldist",
                                                     // dissipation
@@ -2854,10 +2938,19 @@ private:
     /// After a restart, until the model's first advance(): its source on its level when the checkpoint was written
     std::array<amrex::MultiFab,AMREX_SPACEDIM> m_structure_chk_src;
 
-    /// Write the model's current source on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
+    /// has_heat_sources() of the structure model at initialize_structure_model (checked to agree on every rank and never to change)
+    bool m_structure_has_heat = false;
+
+    /// The structure model's heat source (rho theta) restricted onto a coarser level; undefined when unset
+    amrex::Vector<amrex::MultiFab> m_structure_crse_heat;
+
+    /// After a restart, until the model's first advance(): its heat source on its level when the checkpoint was written
+    amrex::MultiFab m_structure_chk_heat;
+
+    /// Write the model's current momentum source (and heat source, if it has one) on its level under checkpointname/StructureCoarseSource (TwoWay, level() > 0)
     void write_structure_coarse_source_checkpoint (const std::string& checkpointname) const;
 
-    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src
+    /// Read what write_structure_coarse_source_checkpoint wrote, for the model on level L, into m_structure_chk_src and m_structure_chk_heat
     void read_structure_coarse_source_checkpoint (int L);
 
     /// The node heights of the level above the model's, for the check of its support(): kept until that level's boxes change
@@ -3039,6 +3132,9 @@ private:
     int plane_sampling_interval = -1;
     amrex::Real line_sampling_per = -one;
     amrex::Real plane_sampling_per = -one;
+    // Elapsed time [s] before which the line and plane samplers write nothing
+    double line_sampling_start_time = 0.0;
+    double plane_sampling_start_time = 0.0;
     std::unique_ptr<LineSampler> line_sampler = nullptr;
     // erf.sample_line / erf.sample_line_real: full-depth columns on level 0, written to logs
     // at the cadence of the other logs (erf.sum_interval / erf.sum_per)
@@ -3053,6 +3149,8 @@ private:
     // Station time-series output
     int station_sampling_interval = -1;
     amrex::Real station_sampling_per = -one;
+    // Elapsed time [s] before which no station row is written
+    double station_sampling_start_time = 0.0;
     std::unique_ptr<StationSampler> station_sampler = nullptr;
     // The 3D and 2D plot variables the stations need, in the order the fill
     // routines produce their components

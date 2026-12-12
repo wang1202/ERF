@@ -265,6 +265,50 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // A shallow level has no column sweep. Its building faces need the
+        // parent's direct beam and solar cosine as well as the interface
+        // fluxes above; use the same spatial interpolation for the beam so
+        // SW down and its direct part stay on the same fine-grid stencil.
+        if (solverChoice.rad_type == RadiationType::TwoStream &&
+            two_stream_rad.supplies_canopy_forcing(lev)) {
+            // timeStep advances and increments the parent before it recursively advances
+            // this child. That order also holds without AMR subcycling (nsubsteps[lev] == 1):
+            // the parent canopy is keyed by its pre-increment step, hence the minus one.
+            const int parent_step = istep[lev-1] - 1;
+            const TwoStreamCanopyView parent = two_stream_rad.canopy_forcing(lev-1, parent_step);
+            if (!parent.beam || !parent.cos_zenith) {
+                Abort("erf.ibseb.radiation = two_stream: level " + std::to_string(lev)
+                      + " needs the beam from level " + std::to_string(lev-1)
+                      + " at its current step, but that level has no canopy forcing");
+            }
+            MultiFab* beam = two_stream_rad.canopy_beam_for_interpolation(lev);
+            MultiFab* cosz = two_stream_rad.canopy_cosine_for_interpolation(lev);
+            MultiFab* albedo = two_stream_rad.canopy_albedo_for_interpolation(lev);
+            InterpFromCoarseLevel(*beam, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.beam, 0, 0, 1,
+                                  geom[lev-1], geom[lev], refRatio(lev-1),
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            const IntVect rr2d(refRatio(lev-1)[0], refRatio(lev-1)[1], 1);
+            InterpFromCoarseLevel(*cosz, IntVect(0,0,0), IntVect(0,0,0),
+                                  *parent.cos_zenith, 0, 0, 1,
+                                  geom[lev-1], geom[lev], rr2d,
+                                  &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            if (albedo) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(parent.ground_albedo_dir,
+                    "A shallow IBSEB level requested ground albedo without its swept ancestor");
+                InterpFromCoarseLevel(*albedo, IntVect(0,0,0), IntVect(0,0,0),
+                                      *parent.ground_albedo_dir, 0, 0, 2,
+                                      geom[lev-1], geom[lev], rr2d,
+                                      &cell_cons_interp, domain_bcs_type, BCVars::cons_bc);
+            }
+            const IntVect per = geom[lev].periodicity().intVect();
+            beam->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            cosz->FillBoundary(Periodicity(IntVect(per[0],per[1],0)));
+            if (albedo) { albedo->FillBoundary(Periodicity(IntVect(per[0],per[1],0))); }
+            two_stream_rad.mark_canopy_interpolated(
+                lev, istep[lev], two_stream_rad.canopy_source_epoch_time(lev-1, parent_step));
+        }
+
         if (terrain_radiation) {
             topographic_radiation.interpolate_from_coarse(lev);
             apply_terrain_radiation();
@@ -380,6 +424,25 @@ void ERF::advance_radiation (int lev,
             }
         }
 
+        // RRTMGP driving the force-restore ground (ForceRestoreRRTMGP), on a level whose
+        // ground balance runs (a nest that takes its radiation from its parent keeps none;
+        // seb_balance_runs). No land-surface or surface model runs with it
+        // (check_seb_surface_layer), so the ground is RRTMGP's lower boundary: its skin,
+        // emissivity and albedo. A level whose held down fluxes are unset (new, regridded,
+        // or restarted without them) asks RRTMGP for a call at this step.
+        const bool rrtmgp_ground = rrtmgp_land.active() && seb_balance_runs(lev);
+        if (rrtmgp_ground) {
+            // The ground's forcing of this step first, so RRTMGP sees this step's albedo
+            // and emissivity (with the snow)
+            const MultiFab* sfc_sens_flux = nullptr;
+            const MultiFab* sfc_laten_flux = nullptr;
+            seb_surface_layer_fluxes(lev, sfc_sens_flux, sfc_laten_flux);
+            rrtmgp_land.fill_forcing(lev, lsm, sfc_sens_flux, sfc_laten_flux,
+                                     geom[lev].Domain().smallEnd(2), seb_surface_maps(lev),
+                                     lmask_lev[lev].empty() ? nullptr : lmask_lev[lev][0].get());
+            lsm_input_ptrs = rrtmgp_land.radiation_inputs(lev);
+        }
+
         if (terrain_radiation) {
             lsm_output_ptrs = topographic_radiation.raw_fields(lev);
         }
@@ -395,15 +458,45 @@ void ERF::advance_radiation (int lev,
         // Nothing is lost by dropping it: running radiation every step is exactly
         // erf.rad_freq_in_steps = 1, which a user can ask for directly.
         //
+        // SHOC's cloud fraction (erf.rad_cloud_fraction), from its last call. Radiation runs
+        // before SHOC within a step, so it is the previous step's. A restart reads it from the
+        // checkpoint and a regrid keeps it where the old grids cover the new ones; there is none
+        // before SHOC's first call on a level.
+        {
+            const MultiFab* shoc_cldfrac = nullptr;
+            if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_cloud_fraction()) {
+                const MultiFab& cf = native_shoc_driver[lev]->shoc_cldfrac_diagnostics();
+                if (cf.boxArray() == cons.boxArray() && cf.DistributionMap() == cons.DistributionMap()) {
+                    shoc_cldfrac = &cf;
+                }
+            }
+            rad[lev]->set_subgrid_cloud_fraction(shoc_cldfrac);
+        }
+
         // Enter radiation class driver
         double time_for_rad = t_old[lev] + start_time;
+        // Subgrid clouds of MYNN-EDMF, from its last step (WRF icloud_bl: radiation runs
+        //    before the PBL scheme, so on the first step and after a regrid there are none)
+        SubgridClouds sgc;
+        if (mynnedmf_state[lev] && mynnedmf_state[lev]->initialized() &&
+            mynnedmf_state[lev]->options().icloud_bl > 0 &&
+            mynnedmf_state[lev]->state().boxArray() == cons.boxArray() &&
+            mynnedmf_state[lev]->state().DistributionMap() == cons.DistributionMap()) {
+            sgc.mf      = &mynnedmf_state[lev]->state();
+            sgc.cf_comp = mynnedmf::StateComp::cldfra_bl;
+            sgc.qc_comp = mynnedmf::StateComp::qc_bl;
+            sgc.qi_comp = mynnedmf::StateComp::qi_bl;
+        }
+        rad[lev]->set_subgrid_clouds(sgc);
+
         rad[lev]->Run(lev, istep[lev], time_for_rad, dt_advance,
                       cons.boxArray(), geom[lev], &(cons),
                       lmask_lev[lev][0].get(), t_surf,
                       lsm_input_ptrs, lsm_output_ptrs,
                       qheating_rates[lev].get(), rad_fluxes[lev].get(),
                       z_phys_nd[lev].get()     , z_sfc_nd[lev].get(), lat_ptr, lon_ptr,
-                      terrain_radiation && !topographic_radiation.forcing_ready(lev),
+                      (terrain_radiation && !topographic_radiation.forcing_ready(lev)) ||
+                      (rrtmgp_ground && rrtmgp_land.needs_radiation(lev)),
                       solar_declin, calday);
 
         if (rad[lev]->radiation_updated()) {
@@ -418,6 +511,15 @@ void ERF::advance_radiation (int lev,
             } else if (m_SurfaceModel) {
                 m_SurfaceModel->distribute_radiation_outputs(lev);
             }
+        }
+
+        // The ground keeps the down fluxes of each RRTMGP call and forms its net radiation
+        // from them at every step, with its current albedo, emissivity and skin.
+        if (rrtmgp_ground) {
+            if (rad[lev]->radiation_updated()) {
+                rrtmgp_land.capture(lev, *rad_fluxes[lev], geom[lev].Domain().smallEnd(2));
+            }
+            rrtmgp_land.form_net_radiation(lev);
         }
 
         // Fill ghost cells after radiation computes (needed for interpolation to finer levels)
@@ -506,10 +608,15 @@ void ERF::advance_radiation (int lev,
         // restarted run refills them here before its first land step.
         // supplies_land_forcing(lev) is what init_stuff set from rad_feeds_lsm(): one test.
         if (m_SurfaceModel && two_stream_rad.supplies_land_forcing(lev)) {
+            const bool slm_split = solverChoice.lsm_type == LandSurfaceType::SLM;
             two_stream_rad.write_land_forcing(lev,
                 m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn"),
                 m_SurfaceModel->get_radiation_output_field(lev, "lw_flux_dn"),
-                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"));
+                m_SurfaceModel->get_radiation_output_field(lev, "cos_zenith_angle"),
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dir_nir") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_vis") : nullptr,
+                slm_split ? m_SurfaceModel->get_radiation_output_field(lev, "sw_flux_dn_dif_nir") : nullptr);
             m_SurfaceModel->distribute_radiation_outputs(lev);
         }
 

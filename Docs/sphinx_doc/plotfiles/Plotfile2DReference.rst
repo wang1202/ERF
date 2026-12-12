@@ -191,6 +191,11 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``W/m^2``
      - ``FillMinus999WhenUnavailable``
      - Latent heat flux in the two-stream simplified surface energy balance
+   * - ``seb_ground_heat_flux``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Heat the surface energy balance passed to the ground at its last update, positive into the ground: the heat the force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep) (with erf.radiation.seb_snow_ageing_enable, C_s is the heat capacity of the surface with its snow), added to the balance's ground heat flux term
    * - ``seb_sw_net``
      - ``Radiation``
      - ``W/m^2``
@@ -276,6 +281,46 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``kg/m^2``
      - ``FillMinus999WhenUnavailable``
      - Snow melted on the two-stream force-restore surface since the start (the melt water goes to the soil as rain)
+   * - ``seb_snow_density``
+     - ``Radiation``
+     - ``kg/m^3``
+     - ``FillMinus999WhenUnavailable``
+     - Density of the snow on the two-stream force-restore surface (erf.radiation.seb_snow_ageing_enable); that of new snow in a column without snow, on a building footprint and on water
+   * - ``seb_snow_albedo``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Albedo of the snow on the two-stream force-restore surface (erf.radiation.seb_snow_ageing_enable); that of new snow in a column without snow, on a building footprint and on water. The albedo of the column with its snow cover is seb_albedo
+   * - ``seb_soil_ice_sfc``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Ice content of the surface layer of the two-stream force-restore soil, as liquid water equivalent (erf.radiation.seb_soil_freezing_enable)
+   * - ``seb_soil_ice_deep``
+     - ``Radiation``
+     - ``1``
+     - ``FillMinus999WhenUnavailable``
+     - Ice content of the layer below the surface layer of the two-stream force-restore soil, as liquid water equivalent (erf.radiation.seb_soil_freezing_enable)
+   * - ``seb_soil_freeze_sfc_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water frozen in the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_melt_sfc_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Ice melted in the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_freeze_deep_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Water frozen in the layer below the surface layer of the two-stream force-restore soil since the start
+   * - ``seb_soil_melt_deep_total``
+     - ``Radiation``
+     - ``kg/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Ice melted in the layer below the surface layer of the two-stream force-restore soil since the start
    * - ``seb_soil_factor``
      - ``Radiation``
      - ``1``
@@ -306,6 +351,16 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``1/(kg/kg)``
      - ``FillMinus999WhenUnavailable``
      - Vapor-deficit parameter HS of the canopy resistance of the two-stream surface energy balance, as last handed to the surface layer (0 without vegetation)
+   * - ``seb_sw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Shortwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
+   * - ``seb_lw_down``
+     - ``Radiation``
+     - ``W/m^2``
+     - ``FillMinus999WhenUnavailable``
+     - Longwave reaching the ground at the last RRTMGP call, which the force-restore ground holds between calls (erf.radiation_model = RRTMGP with erf.radiation.seb_enable)
    * - ``sens_flux``
      - ``SurfaceFlux``
      - ``kg K m^-2 s^-1``
@@ -426,6 +481,26 @@ configuration and runtime details that cannot be inferred from metadata alone.
      - ``K m s^-1``
      - ``FillMinus999WhenUnavailable``
      - Native SHOC surface virtual potential temperature flux
+   * - ``z_inv_thetal``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Inversion height AGL from maximum vertical gradient of liquid-ice potential temperature
+   * - ``pblh_tke``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Boundary-layer height AGL where turbulent kinetic energy drops below threshold
+   * - ``cloud_top_height``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Highest cell-center height AGL where cloud condensate mixing ratio meets threshold
+   * - ``cloud_base_height``
+     - ``PBL``
+     - ``m``
+     - ``FillMinus999WhenUnavailable``
+     - Lowest cell-center height AGL where cloud condensate mixing ratio meets threshold
    * - ``t_sfc``
      - ``LandSurface``
      - ``K``
@@ -651,6 +726,27 @@ The selection contract and the value written after selection are separate:
        equal ``sensible_heat_flux`` and ``latent_heat_flux`` wherever no land-surface
        model supplies them. ``-999`` unless the two-stream solver is running with
        ``erf.radiation.seb_enable = true``.
+   * - ``seb_ground_heat_flux``
+     - Selectable: fixed request name.
+     - Value: the heat the surface energy balance passed to the ground at its last
+       update, positive into the ground:
+       :math:`G + C_s (2\pi/\tau)(T_s - T_{\text{deep}})`. The second term is the heat
+       the force-restore update conducted from the surface layer into the deep soil, with
+       the :math:`T_s` and :math:`T_{\text{deep}}` that update started from (those of the
+       plotfile one step earlier), ``seb_surface_heat_capacity`` and
+       ``seb_restore_timescale_s``. With ``erf.radiation.seb_snow_ageing_enable``,
+       :math:`C_s` is here the heat capacity of the surface with its snow. :math:`G` is the ground heat flux term of the balance
+       (``seb_grdflx_default``, 0 by default, or a land-surface model's ``grdflx``). The
+       second term is zero where no update ran: without
+       ``erf.radiation.seb_prognostic_enable``, before a level's first update (the first
+       plotfile of a run, of a restart and of a new level), on a water column of the land
+       mask, under a building footprint, and where a land-surface model owns the surface
+       temperature. It is the flux out of the bottom of the surface layer, not the flux
+       through the surface: that one is ``seb_sw_net + seb_lw_net - seb_hfx - seb_lh``,
+       and the two differ by the heat the surface layer stores (and, under snow, by the
+       heat of the melt and of the sublimation). The Bowen ratio is ``seb_hfx`` over
+       ``seb_lh``. ``-999`` unless the surface energy balance is on
+       (``erf.radiation.seb_enable = true``).
    * - ``sens_flux``, ``laten_flux``
      - Selectable: fixed request names.
      - Value: legacy conservative surface flux outputs.
@@ -707,6 +803,15 @@ The selection contract and the value written after selection are separate:
    * - ``near_surface_diagnostic_source``
      - Selectable: a Noah-MP or SurfaceLayer pathway exists, including a dry source-only request.
      - Value: categorical code ``0`` through ``6``; its ``AlwaysAvailable`` metadata policy records ``missing_value: null``.
+   * - ``z_inv_thetal``
+     - Selectable: fixed request name; requires grids at the written level to span the vertical domain.
+     - Value: midpoint height AGL [m] of the steepest ``d(theta_l)/dz`` within ``[inv_min_z, inv_max_z]``, or ``-999`` when no pair exceeds ``inv_min_grad`` or any cell in the column has invalid state.
+   * - ``pblh_tke``
+     - Selectable: at least one level uses a TKE closure (Deardorff LES, k-equation RANS, MYJ, MYNN2.5, MYNN-EDMF, or SHOC); requires grids to span ``z``.
+     - Value: top-down interpolated height AGL [m] where TKE crosses ``tke_threshold`` below ``tke_max_z``, or ``-999`` when TKE stays below threshold or any cell in the column is invalid.
+   * - ``cloud_top_height``, ``cloud_base_height``
+     - Selectable: the active moisture model carries cloud liquid (``qc``) or cloud ice (``qi``); requires grids to span ``z``.
+     - Value: highest/lowest cell-center height AGL [m] where ``qc + qi >= cloud_q_threshold``, or ``-999`` for clear-sky or invalid columns.
 
 .. _sec:Plotfile2DTopographicRadiation:
 
@@ -1257,6 +1362,47 @@ References
   concentration in warm clouds: A review of the current state of knowledge and
   perspectives <https://doi.org/10.1029/2017RG000593>`_. *Reviews of
   Geophysics*, 56, 409–453.
+
+.. _sec:Plotfile2DCloudyPBL:
+
+Cloudy boundary-layer height diagnostics
+----------------------------------------
+
+``z_inv_thetal``, ``pblh_tke``, ``cloud_top_height``, and ``cloud_base_height``
+are output-only 2D column height diagnostics reported in meters above local
+ground (AGL) with ``-999`` written when absent, clear-sky, or invalid. They
+complement bulk Richardson-number PBL height (``pblh``) in decoupled and
+cumulus-topped marine boundary layers.
+
+* ``z_inv_thetal`` computes conserved liquid-ice potential temperature
+  :math:`\theta_l = \theta - (L_v q_c + L_s q_i)/(c_{p,d}\Pi)` at each cell
+  center and returns the midpoint height AGL of the adjacent pair
+  :math:`(k, k+1)` maximizing :math:`\Delta\theta_l/\Delta z` within
+  ``[inv_min_z, inv_max_z]`` above ``inv_min_grad``.
+* ``pblh_tke`` scans downward from ``tke_max_z`` for the highest cell with
+  :math:`\mathrm{TKE} \ge \mathrm{tke\_threshold}` and linearly interpolates
+  the crossing between :math:`k` and :math:`k+1`. It is selectable only when
+  at least one level activates a TKE closure (Deardorff LES, k-equation RANS,
+  MYJ, MYNN2.5, MYNN-EDMF, or SHOC); on any level without active TKE it writes
+  ``-999``.
+* ``cloud_base_height`` and ``cloud_top_height`` return the lowest and highest
+  cell-center heights AGL where cloud condensate mixing ratio
+  :math:`q_c + q_i \ge \mathrm{cloud\_q\_threshold}` (selectable when the
+  active moisture model carries ``qc`` or ``qi``).
+
+Each diagnostic validates finite, positive density and finite required inputs
+across the entire column ``[klo, khi]``; a single non-finite or invalid cell
+anywhere in a column (even outside ``[inv_min_z, inv_max_z]`` or above
+``tke_max_z``) blanks the affected diagnostic (and invalid density blanks all
+four) to ``-999``.
+
+All six thresholds are configurable under ``erf.plot2d.cloudy_pbl.*``
+(``inv_min_z`` default ``50.0`` m, ``inv_max_z`` default ``5000.0`` m,
+``inv_min_grad`` default ``0.0`` K m\ :sup:`-1`, ``tke_threshold`` default
+``0.05`` m\ :sup:`2` s\ :sup:`-2`, ``tke_max_z`` default ``5000.0`` m,
+``cloud_q_threshold`` default ``1.0e-5`` kg kg\ :sup:`-1`). Like sampled-level
+outputs, these diagnostics require grids at the written level to span the
+vertical domain in a single box.
 
 .. _sec:Plotfile2DSourceCodes:
 

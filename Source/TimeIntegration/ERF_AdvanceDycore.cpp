@@ -9,6 +9,8 @@
 #include <ERF_Diffusion.H>
 #include <ERF_NativeScalarDiffusion.H>
 #include <ERF_TileNoZ.H>
+#include <cstdio>
+#include <string>
 #include <ERF_Utils.H>
 #include <ERF_EBRedistribute.H>
 #include <ERF_PlaneAverage.H>
@@ -716,7 +718,8 @@ void ERF::advance_dycore (int level,
                                       terrain_blanking[level].get() : nullptr,
                                   (solverChoice.do_forest_drag) ?
                                       m_forest_drag[level]->get_drag_field() : nullptr,
-                                  Q_fire_for_pbl);
+                                  Q_fire_for_pbl,
+                                  mynnedmf_state[level].get());
 
         // Zero turbulent mixing in fully immersed cells
         MultiFab* terrain_blank = (solverChoice.terrain_type == TerrainType::ImmersedForcing ||

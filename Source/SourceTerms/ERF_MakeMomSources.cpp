@@ -320,10 +320,62 @@ void make_mom_sources (int level,
         }
     }
 
+    // The time interpolation of the nudging target (step 5 below) depends only on the
+    // time, so it is done once here rather than once per tile
+    const bool l_nudge_uv = solverChoice.nudging_from_input_sounding && is_slow_step &&
+                            (solverChoice.large_scale_forcing || solverChoice.nudging_u);
+    const bool l_lsf = solverChoice.large_scale_forcing;
+    const Real u_z1 = solverChoice.nudging_u_z1;
+    const Real u_z2 = solverChoice.nudging_u_z2;
+    Real uv_coeff_n = 1.0;
+    Real uv_coeff_np1 = 0.0;
+    // tau is set only when nudging is on: tau_nudging may be zero otherwise
+    Real tau = Real(0.0);
+    const Real *u_nudge_n = nullptr, *u_nudge_np1 = nullptr,
+               *v_nudge_n = nullptr, *v_nudge_np1 = nullptr;
+    if (l_nudge_uv && !l_lsf)
+    {
+        tau = Real(1.0) / input_sounding_data.tau_nudging;
+        int itime_n    = 0;
+        int itime_np1  = 0;
+        int n_sounding_times = input_sounding_data.input_sounding_time.size();
+
+        for (int nt = 1; nt < n_sounding_times; nt++) {
+            if (time > input_sounding_data.input_sounding_time[nt]) itime_n = nt;
+        }
+        if (itime_n == n_sounding_times-1) {
+            itime_np1 = itime_n;
+        } else {
+            itime_np1 = itime_n+1;
+            uv_coeff_np1 = (time                                           - input_sounding_data.input_sounding_time[itime_n]) /
+                        (input_sounding_data.input_sounding_time[itime_np1] - input_sounding_data.input_sounding_time[itime_n]);
+            uv_coeff_n   = Real(1.0) - uv_coeff_np1;
+        }
+        u_nudge_n = input_sounding_data.U_inp_sound_d[itime_n].dataPtr() + 1;
+        u_nudge_np1 = input_sounding_data.U_inp_sound_d[itime_np1].dataPtr() + 1;
+        v_nudge_n  = input_sounding_data.V_inp_sound_d[itime_n].dataPtr() + 1;
+        v_nudge_np1 = input_sounding_data.V_inp_sound_d[itime_np1].dataPtr() + 1;
+    } else if (l_nudge_uv) {
+        int itime_curr = 0;
+        int itime_next = 0;
+        uv_coeff_n = 1.0;
+        uv_coeff_np1 = 0.0;
+        tau = 1.0 / lsf_data.tau_lsf; // only applies to u,v LSF nudging
+
+        lsf_data.get_forcing_time_coeffs(time, itime_curr, itime_next, uv_coeff_n, uv_coeff_np1);
+        u_nudge_n   = lsf_data.u_int_lsf_d[itime_curr].dataPtr();
+        u_nudge_np1 = lsf_data.u_int_lsf_d[itime_next].dataPtr();
+        v_nudge_n   = lsf_data.v_int_lsf_d[itime_curr].dataPtr();
+        v_nudge_np1 = lsf_data.v_int_lsf_d[itime_next].dataPtr();
+    }
+
     // *****************************************************************************
     // Add all the other forcings
     // *****************************************************************************
-    for ( MFIter mfi(S_data[IntVars::cons]); mfi.isValid(); ++mfi)
+#ifdef _OPENMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+    for ( MFIter mfi(S_data[IntVars::cons],TilingIfNotGPU()); mfi.isValid(); ++mfi)
     {
         Box tbx = mfi.nodaltilebox(0);
         Box tby = mfi.nodaltilebox(1);
@@ -369,37 +421,7 @@ void make_mom_sources (int level,
         // 1. Add Coriolis forcing (this assumes east is +x, north is +y)
         // *****************************************************************************
         if (use_coriolis && is_slow_step) {
-            // The hindcast latitude is there only with erf.hindcast_lateral_forcing (the callers
-            // pass nullptr otherwise); without it, fall through to the variable or constant latitude
-            if (solverChoice.init_type == InitType::HindCast && forecast_state_at_lev != nullptr) {
-                const Array4<const Real>& latlon_arr = (*forecast_state_at_lev)[4].const_array(mfi);
-                ParallelFor(tbx, tby, tbz,
-                [=] AMREX_GPU_DEVICE (int i, int j, int k)
-                {
-                    Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
-                    Real v_loc = fourth * (v(i,j+1,k) + v(i,j,k) + v(i-1,j+1,k) + v(i-1,j,k));
-                    Real w_loc = fourth * (w(i,j,k+1) + w(i,j,k) + w(i-1,j,k+1) + w(i-1,j,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    xmom_src_arr(i, j, k) += coriolis_factor * rho_on_u_face * (v_loc * sphi_loc - w_loc * cphi_loc);
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j-1,k) + u(i,j-1,k));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real sphi_loc = std::sin(latitude*PI/Real(180.0));
-                    ymom_src_arr(i, j, k) += -coriolis_factor * rho_on_v_face * u_loc * sphi_loc;
-                },
-                [=] AMREX_GPU_DEVICE (int i, int j, int k) {
-                    Real rho_on_w_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j,k-1,Rho_comp) );
-                    Real u_loc = fourth * (u(i+1,j,k) + u(i,j,k) + u(i+1,j,k-1) + u(i,j,k-1));
-                    Real latitude = latlon_arr(i,j,k,0);
-                    Real cphi_loc = std::cos(latitude*PI/Real(180.0));
-                    zmom_src_arr(i, j, k) += coriolis_factor * rho_on_w_face * u_loc * cphi_loc;
-                });
-            }
-            else if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
+            if (var_coriolis && (sinPhi_mf) && (cosPhi_mf)) {
                 ParallelFor(tbx, tby, tbz,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
@@ -554,24 +576,18 @@ void make_mom_sources (int level,
         // *****************************************************************************
         if (geo_wind_profile && is_slow_step) {
             // sin(latitude) on each face, taken the way the Coriolis forcing above takes it:
-            //    from the hindcast latitude, from the spatially varying factor, or constant
-            const bool geo_hindcast_lat = (solverChoice.init_type == InitType::HindCast) &&
-                                          (forecast_state_at_lev != nullptr);
-            const bool geo_var_sinphi   = !geo_hindcast_lat && var_coriolis && (sinPhi_mf != nullptr);
-            const Array4<const Real> geo_latlon_arr = (geo_hindcast_lat) ?
-                (*forecast_state_at_lev)[4].const_array(mfi) : Array4<const Real>{};
+            //    from the spatially varying factor, or constant
+            const bool geo_var_sinphi = var_coriolis && (sinPhi_mf != nullptr);
             ParallelFor(tbx, tby,
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i-1,j,0)) : sinphi;
                 Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
                 xmom_src_arr(i, j, k) -= coriolis_factor * rho_on_u_face * dptr_v_geos[k] * sphi_loc;
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                Real sphi_loc = (geo_hindcast_lat) ? std::sin(geo_latlon_arr(i,j,k,0)*PI/Real(180.0)) :
-                                (geo_var_sinphi)   ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
+                Real sphi_loc = (geo_var_sinphi) ? myhalf * (sphi_arr(i,j,0) + sphi_arr(i,j-1,0)) : sinphi;
                 Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
                 ymom_src_arr(i, j, k) += coriolis_factor * rho_on_v_face * dptr_u_geos[k] * sphi_loc;
             });
@@ -691,51 +707,8 @@ void make_mom_sources (int level,
         //    large_scale_forcing, per the NOTE in Inputs.rst. Likewise, nudging_u_z1/z2 only
         //    restrict the sounding-based branch.
         // *************************************************************************************
-        if (solverChoice.nudging_from_input_sounding && is_slow_step &&
-            (solverChoice.large_scale_forcing || solverChoice.nudging_u))
+        if (l_nudge_uv)
         {
-            const bool l_lsf = solverChoice.large_scale_forcing;
-            const Real u_z1 = solverChoice.nudging_u_z1;
-            const Real u_z2 = solverChoice.nudging_u_z2;
-            Real uv_coeff_n = 1.0;
-            Real uv_coeff_np1 = 0.0;
-            Real tau = Real(1.0) / input_sounding_data.tau_nudging;
-            const Real *u_nudge_n, *u_nudge_np1, *v_nudge_n, *v_nudge_np1;
-            if (!l_lsf)
-            {
-                int itime_n    = 0;
-                int itime_np1  = 0;
-                int n_sounding_times = input_sounding_data.input_sounding_time.size();
-
-                for (int nt = 1; nt < n_sounding_times; nt++) {
-                    if (time > input_sounding_data.input_sounding_time[nt]) itime_n = nt;
-                }
-                if (itime_n == n_sounding_times-1) {
-                    itime_np1 = itime_n;
-                } else {
-                    itime_np1 = itime_n+1;
-                    uv_coeff_np1 = (time                                           - input_sounding_data.input_sounding_time[itime_n]) /
-                                (input_sounding_data.input_sounding_time[itime_np1] - input_sounding_data.input_sounding_time[itime_n]);
-                    uv_coeff_n   = Real(1.0) - uv_coeff_np1;
-                }
-                u_nudge_n = input_sounding_data.U_inp_sound_d[itime_n].dataPtr() + 1;
-                u_nudge_np1 = input_sounding_data.U_inp_sound_d[itime_np1].dataPtr() + 1;
-                v_nudge_n  = input_sounding_data.V_inp_sound_d[itime_n].dataPtr() + 1;
-                v_nudge_np1 = input_sounding_data.V_inp_sound_d[itime_np1].dataPtr() + 1;
-            } else {
-                int itime_curr = 0;
-                int itime_next = 0;
-                uv_coeff_n = 1.0;
-                uv_coeff_np1 = 0.0;
-                tau = 1.0 / lsf_data.tau_lsf; // only applies to u,v LSF nudging
-
-                lsf_data.get_forcing_time_coeffs(time, itime_curr, itime_next, uv_coeff_n, uv_coeff_np1);
-                u_nudge_n   = lsf_data.u_int_lsf_d[itime_curr].dataPtr();
-                u_nudge_np1 = lsf_data.u_int_lsf_d[itime_next].dataPtr();
-                v_nudge_n   = lsf_data.v_int_lsf_d[itime_curr].dataPtr();
-                v_nudge_np1 = lsf_data.v_int_lsf_d[itime_next].dataPtr();
-            }
-
             ParallelFor(tbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
             {
                 Real z = z_cc_arr(i,j,k);
@@ -788,7 +761,7 @@ void make_mom_sources (int level,
                                         r0, z_nd_arr, z_cc_arr);
             }
 
-            if(solverChoice.init_type == InitType::HindCast and solverChoice.hindcast_lateral_forcing){
+            if (solverChoice.custom_binary_lateral_forcing) {
 
                 const Array4<const Real>& rho_u_forecast_state  = (*forecast_state_at_lev)[IntVars::xmom].array(mfi);
                 const Array4<const Real>& rho_v_forecast_state  = (*forecast_state_at_lev)[IntVars::ymom].array(mfi);

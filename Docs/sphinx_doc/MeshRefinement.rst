@@ -57,33 +57,6 @@ is ``true``) goes back to interpolating the coarse momentum linearly in time on 
 not done with moving terrain.  This is done under one-way coupling as well as two-way, so that
 the fine level sees the same fluxes through its coarse-fine faces whichever coupling is used.
 
-Without a reflux of the momenta, the composite momentum under two-way coupling is not conserved
-across coarse-fine faces normal to it: the fine interior gives up its momentum flux at the first fine
-cell, while the coarse level updates the coarse-fine face with its own flux at the covered coarse cell
-(issue #5017). With ``erf.momentum_reflux = true`` (the default) the
-pressure part of that flux, which is most of it in still air, is refluxed on the coarse-fine faces
-normal to the x- and y-momenta. Each level adds up the pressure its momenta saw over the coarse step
-of level 0, and at the end of that step each such coarse face is given the difference between the
-impulse of the pressure difference from the uncovered coarse cell to the first fine cell, over the
-width of the composite control volume :math:`(\Delta x_c + \Delta x_f)/2`, and the one the coarse level
-gave it. The impulse is given as a momentum source on those faces over the next coarse step, not at
-once: added at once it acts as an explicit acoustic update over a whole coarse step and grows where
-the coarse-fine faces of two directions meet. The momentum at the end of a step is therefore short
-by that step's impulse. With ``erf.v = 1`` each reflux prints it for the x- and the y-momentum, so
-that a momentum budget can count it. It is written to checkpoints (``Level_<lev>/MomRefluxX`` and
-``MomRefluxY``) and read on a restart, so a restarted run gives it as the run that wrote the
-checkpoint does; a checkpoint without it restarts with none. It is dropped when the coarse level's
-grids change, and it is not made in a step in which the grids of either level change. A level that
-loses its fine level gives its last impulse once, in the next step, and none after that; the
-budget does not close across that regrid. The advective and diffusive momentum
-fluxes, the momentum sources on these faces, the tangential momenta and :math:`\rho w` on z-faces are
-not refluxed. This is done only for fully compressible levels on flat meshes, of constant or
-stretched dz, without EB, and takes the map factors to be one. Left at its default, the option is
-off where it is not done (an anelastic or pseudo-incompressible level, terrain or EB) and where the
-map factors can differ from one (``erf.test_mapfactor``, ``erf.test_mapfactor_amp``, or map factors
-read with the initial data); set to ``true`` with an anelastic or pseudo-incompressible level,
-terrain or EB, the run stops.
-
 When using the anelastic or pseudo-incompressible approximation, interpolating the source term for
 the normal momentum on the coarse-fine interface (described above) also ensures that the computation of
 the updates to the fine momentum does not use any values of the perturbational pressure from the coarser
@@ -196,6 +169,13 @@ It is possible to refine the box by multiple levels, and to have different level
 
 box1 is refined up to level 1, but box2 is refined up to level 2. If no max_level is specified for a
 refinement indicator, the region is refined up to the maximum level specified in ``amr.max_level``.
+If a box indicator's ``max_level`` is above ``amr.max_level`` (for example an inputs file written for
+more levels than the run has), a box given in real space (``in_box_lo``/``in_box_hi``) is refined up to
+``amr.max_level``, while a box given in index space (``in_box_lo_indices`` or ``in_box_lo_indices_crse``)
+stops the run, since its indices belong to a level the run does not have. A real-space box so lowered is
+ignored, with a message, where level ``amr.max_level`` is read from ``nc_init_file_<lev>`` files.
+A box whose ``in_box_hi`` does not exceed ``in_box_lo`` in every direction, or that lies outside the
+domain, stops the run.
 Error messages are generated to help users adjust the refinements to create a valid box at each level.
 
 

@@ -105,6 +105,8 @@ set(erf_exe_name erf_unit_tests)
 set(erf_parallel_exe_name erf_parallel_tests)
 
 add_executable(${erf_exe_name})
+# The RRTMGP AMReX kernels are header-only; erf_srclib adds their directory only with netCDF
+target_include_directories(${erf_exe_name} PRIVATE ${PROJECT_SOURCE_DIR}/Source/Radiation/RRTMGP)
 target_sources(${erf_exe_name}
   PRIVATE
     ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
@@ -120,6 +122,10 @@ target_sources(${erf_exe_name}
     # ghost fill must zero the derivative along the physical normal, at cells and faces.
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestTerrainGhostFillMapFac.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfile.cpp
+    # Motivation: theta and tke from a terrain-following inflow profile were imposed at the
+    # edge cell's height above the ground, not the face's, where the open-face diffusion
+    # takes the ghost as the face value (erf-model/ERF#5391)
+    ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestInflowProfileFaceHeight.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayerStress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestSurfaceLayer.cpp
     # Motivation: the roughness inverted from surface fluxes must stay inside its bounds.
@@ -143,6 +149,16 @@ target_sources(${erf_exe_name}
     # Motivation: the input sponge's per-height reduction read every k from every box, so a
     # refined region that does not reach the top was read outside its data.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+    # Motivation: exact de-averaging leaves a sawtooth over flat terrain next to rough
+    # terrain (erf-model/ERF#5531); lim4 must keep flat regions flat, add no extrema the
+    # data do not resolve, and keep the ones they do.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestNodalLim4.cpp
+    # Motivation: erf.avg_grid_faces_to_nodes, the older key for terrain_reconstruction =
+    # average, must map onto the new key and contradict it only where it should.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainReconstructionKeys.cpp
+    # Motivation: PlaneAverage counted no box for the first plane of a box that sits on
+    # another in z, so the profiles it feeds were wrong wherever the grids were split in z.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BoundaryConditions/ERF_GTestWrfBoundaryDensity.cpp
     # Motivation: the wrfbdy time-interpolation weight must follow the elapsed time to roundoff,
     # not to the ~2.4e-7 s spacing of doubles at epoch times.
@@ -186,9 +202,20 @@ target_sources(${erf_exe_name}
     # cell, give a column with no crossing the top of the scan, and give a surface cell already
     # above Ribcr the floor without dividing 0 by 0 (erf-model/ERF#4458).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLRibCrossing.cpp
+    # Motivation: the native MYNN-EDMF column driver must reproduce WRF v4.6.1
+    # mynn_bl_driver (fixtures from the double-precision Fortran), on the device as well.
+    ${CMAKE_CURRENT_SOURCE_DIR}/MYNNEDMF/ERF_GTestMYNNEDMFColumn.cpp
     # Motivation: erf.pbl_type = YSUNew, the former name of YSU, must still select YSU,
     # since the original YSU it replaced has been removed.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLTypeInputs.cpp
+    # Motivation: enabling SHOC or MYNN-EDMF tendency coupling on a coarse level must only
+    # disable vertical implicit diffusion on those levels, preserving it on finer LES levels
+    # (erf-model/ERF#5589).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPerLevelImplicitDiffusion.cpp
+    # Motivation: the YSU/MRF gray-zone scale-aware partition functions (Shin & Hong 2015 and
+    # Boutle et al. 2014) must approach 1 on mesoscale grids, 0 on LES grids, peak C_cs -> 2
+    # in the roll-vortex regime, preserve near-surface subgrid transport, and parse for YSU.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLScaleAwareBlending.cpp
     # Motivation: reusable scalar diffusion must honor explicit scalar, coefficient,
     # flux, and tendency components while preserving ERF's N/S/T mapped discretizations.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestScalarDiffusion.cpp
@@ -211,10 +238,17 @@ target_sources(${erf_exe_name}
     # second-order one-sided gradient the explicit strain uses, or the steady state of a
     # wall-bounded flow (PoiseuilleFlow) drifts at the wall cells.
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitWallStencil.cpp
-    # Motivation: the implicit vertical momentum solves must carry the YSU countergradient flux
-    # through the lower face of the top row and both faces of a coarse/fine row, or the column
-    # loses momentum through the face below the top cell (erf-model/ERF#4822).
+    # Motivation: AddMomCountergradientSrc must apply the full YSU momentum countergradient flux
+    # (HGAMU_v and HGAMV_v) in explicit vertical diffusion across every vert_implicit_fac, through
+    # the lower face of the top row and both faces of a coarse/fine row while closing immersed wall
+    # faces, without losing momentum or polluting rho_w_rhs (erf-model/ERF#4822, #5586).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitMomCountergradient.cpp
+    # Motivation: erf.pbl_type = YSU with erf.enable_ysu_countergradient must route HGAMT_v into
+    # explicit vertical theta diffusion and reflux while keeping moisture downgradient (matching
+    # WRF YSU), MRF with erf.enable_mrf_countergradient must route both HGAMT_v and HGAMQ_v across
+    # all vert_implicit_fac values, and closed immersed wall faces must carry zero countergradient
+    # flux without scaling the face above a partial wall cell (erf-model/ERF#5512, #5586).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestImplicitScalarCountergradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainPoisson.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LinearSolvers/ERF_GTestTerrainMLMG.cpp
     # Motivation: the opt-in WRF Smagorinsky-2D limits must reproduce WRF's smag2d_km numbers
@@ -282,6 +316,7 @@ target_sources(${erf_exe_name}
     # materials by building, even when its tallest column is a spire level 0
     # leaves fluid, or the level holds only some of the buildings.
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBLevelNumbering.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestIBSEBTerrainGeometry.cpp
     # Motivation: the ray cast of the building faces reads a per-rank patch of the
     # column map with a halo sized for the shallowest ray, instead of a map of the whole
     # domain on every rank (erf-model/ERF#4020): a ray that leaves the patch is in open
@@ -317,6 +352,11 @@ target_sources(${erf_exe_name}
     # surface, cool to space from the top layer, use Exner temperature,
     # and reflect (1 - eps) of the downwelling LW at a gray surface.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamKernels.cpp
+    # Motivation: the RRTMGP SW layer kernel (AMReX backend) must stay accurate in
+    # float near conservative scattering, keep its direct-beam terms within physical
+    # bounds, and not hide a NaN (erf-model/ERF#5491). It is header-only and
+    # templated, so the float kernel is tested in every build, with or without netCDF.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestRRTMGPSWTwoStream.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamColumn.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRoof.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamRadiationDriver.cpp
@@ -332,6 +372,10 @@ target_sources(${erf_exe_name}
     # column keeps its state and the sweep's longwave boundary there is the surface
     # layer's sea surface temperature (sigma T_sea^4), not the balance's skin.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandMask.cpp
+    # Motivation: RRTMGP drives the force-restore ground: the ground keeps the down fluxes
+    # of each RRTMGP call, forms (1 - alpha) SW_dn and eps (LW_dn - sigma T_s^4) with its
+    # current skin at every step, waits for the first call, and checkpoints what it holds.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreRRTMGP.cpp
     # Motivation: with erf.radiation.seb_init_skin_from_file the balance's skin of a land
     # column starts at the initial file's TSK or SKINTEMP and a water column keeps
     # erf.rad_t_sfc; a land value that is not finite or lies outside the range the balance
@@ -389,9 +433,20 @@ target_sources(${erf_exe_name}
     # the surface precipitation into rain and frozen parts without counting either twice,
     # and hand its melt water to the hydrology.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSnow.cpp
+    # Motivation: the force-restore soil ice must follow Boone et al. (2000) Sec. 3a: the
+    # freeze and melt rates of the two layers (Eqs. 9-10) with the canopy (Eq. 11), snow
+    # (Eq. 8) and depth (Eqs. 13-15) factors, the latent heat in T_s and T_deep (Eqs. 1-2),
+    # each layer's water moved between liquid and ice without loss (Eqs. 4-7), and the
+    # pores the ice leaves the hydrology (Eqs. 16-17a); no temperature may cross T_f.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestForceRestoreSoilIce.cpp
+    # Motivation: the seb_ground_heat_flux output must be the heat the force-restore surface
+    # conducts into the deep soil, C_s (2 pi / tau) (T_s - T_deep), added to the balance's
+    # ground heat flux term, and that term alone without the force-restore update.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestSEBGroundHeatFlux.cpp
     # Motivation: the forcing the two-stream model hands Noah-MP must be the
     # downwelling SW and LW at the surface interface and a zenith cosine floored
-    # at zero, copied into the land model's k = 0 plane and nowhere else.
+    # at zero; for SLM its gray direct/diffuse shortwave partition must preserve
+    # broadband flux. Outputs are copied into the land model's k = 0 plane only.
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTwoStreamLandForcing.cpp
     # Motivation: the building faces (erf.ibseb.radiation = two_stream) must get the
     # Beer-Lambert beam at every interface up to the highest one they read, blended
@@ -407,6 +462,7 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestPlotfile2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudyPBL.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestPlotfileSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestStationSampler.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestProvenance.cpp
@@ -417,6 +473,9 @@ target_sources(${erf_exe_name}
     # Motivation: a restart used to write its start-up boundary plane as step 0, replacing the
     # first plane and leaving a time.dat that erf.input_bndry_planes cannot read.
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestWriteBndryPlanes.cpp
+    # Motivation: the line, plane and station samplers could not start later than the run. A
+    # start time must remove the outputs before it and leave the later ones on their steps.
+    ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestIsItTimeForAction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestEpochTime.cpp
     # Motivation: SLM's initial soil state from a met_em file must interpolate the source
     # dataset's soil layers in depth to the Noah layers, and the monthly vegetation to the
@@ -483,6 +542,9 @@ target_sources(${erf_exe_name}
     # Motivation: WSM6 and WDM6 add the cloud-ice fallout to their total, so the
     # liquid/frozen split read by the flood, the snow layer and the plotfile counts it as frozen.
     ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestSurfacePrecipCloudIce.cpp
+    # Motivation: enabling SHOC on a coarse level must only suppress microphysics
+    # condensation on SHOC levels, leaving finer LES levels free to condense.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Utils/Microphysics/ERF_GTestPerLevelShocCondensation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjThermo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjCell.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SatAdj/ERF_GTestSatAdjMultiFab.cpp
@@ -495,6 +557,8 @@ target_sources(${erf_exe_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerKernel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Kessler/ERF_GTestKesslerPhysicalProperties.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonPhysicalProperties.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/Morrison/ERF_GTestMorrisonEffectiveRadius.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/WSM6/ERF_GTestWSMEffectiveRadius.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMFoundation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_GTestSBMRemapping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/LandSurfaceModel/SLM/ERF_GTestSLMInterface.cpp
@@ -506,6 +570,8 @@ target_sources(${erf_exe_name}
 # evaluators while the host owners retain the sampled arrays through EB builds.
 target_sources(${erf_exe_name} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/EB/ERF_GTestBuildingsIF.cpp)
+target_compile_definitions(${erf_exe_name} PRIVATE
+  ERF_MYNNEDMF_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/MYNNEDMF/fixtures")
 target_compile_definitions(${erf_exe_name} PRIVATE
   ERF_BUILDINGS_TEST_STL="${PROJECT_SOURCE_DIR}/Tests/test_files/BuildingsIF/unit_cube.stl")
 if(ERF_DIM STREQUAL "3")
@@ -525,6 +591,9 @@ if(ERF_ENABLE_NETCDF)
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestNCInterface.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestTerrainNetCDF.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SourceTerms/ERF_GTestForestDragNetCDF.cpp
+    # Motivation: the Metgrid PSFC is the pressure at HGT_M, which with lim4 or average is
+    # not ERF's ground; an isothermal column must match PSFC exp(-g (z - HGT_M)/(R_d T)).
+    ${CMAKE_CURRENT_SOURCE_DIR}/Initialization/ERF_GTestMetgridPsfcAnchor.cpp
   )
   set(ERF_FOREST_TEST_FIXTURE_DIR
       "${CMAKE_CURRENT_BINARY_DIR}/forest_fixtures/BellForest")
@@ -742,9 +811,24 @@ if(TARGET erf_exec AND ERF_DIM STREQUAL "3" AND
   add_dependencies(${erf_exe_name} erf_exec)
   add_executable(erf_sbm_checkpoint_corruptor
     ${CMAKE_CURRENT_SOURCE_DIR}/Microphysics/SBM/ERF_SBMCorrupter.cpp
-    ${PROJECT_SOURCE_DIR}/Exec/ERF_Prob.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ERF_GTestRuntimeStubs.cpp)
-  build_erf_exe(erf_sbm_checkpoint_corruptor NO_ERF_MAIN)
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMBulkProjection.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMConstraintGroups.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMLayout.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMRemapping.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SBMRestart.cpp
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM/ERF_SpectralGrid.cpp
+    ${PROJECT_SOURCE_DIR}/Source/AuxiliaryState/ERF_AuxiliaryProjection.cpp)
+  if(ERF_ENABLE_CUDA)
+    setup_target_for_cuda_compilation(erf_sbm_checkpoint_corruptor)
+  endif()
+  target_include_directories(erf_sbm_checkpoint_corruptor PRIVATE
+    ${PROJECT_SOURCE_DIR}/Source
+    ${PROJECT_SOURCE_DIR}/Source/AuxiliaryState
+    ${PROJECT_SOURCE_DIR}/Source/Microphysics/SBM)
+  target_compile_definitions(erf_sbm_checkpoint_corruptor PRIVATE
+    $<TARGET_PROPERTY:erf_srclib,INTERFACE_COMPILE_DEFINITIONS>)
+  target_link_libraries(erf_sbm_checkpoint_corruptor PRIVATE AMReX::amrex)
+  target_compile_features(erf_sbm_checkpoint_corruptor PRIVATE cxx_std_17)
 
   # The dust coupling's dust scalars and the fire coupling's smoke scalar add
   # components ahead of the moisture ones in the checkpoint (NSCALARS in
@@ -1596,8 +1680,11 @@ if(ERF_ENABLE_MPI)
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestTerrainFineColumns.cpp
       # The boxes are spread over the ranks, so a k may be held by another rank only
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestReduceToMaxPerHeight.cpp
+      # The boxes are spread over the ranks, so a plane is summed over the ranks too
+      ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestPlaneAverage.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/Radiation/ERF_GTestTopographicShading.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudOptics.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/IO/ERF_GTestCloudyPBL.cpp
       # The immersed average down copies the fine sums to the coarse layout: check it across ranks
       ${CMAKE_CURRENT_SOURCE_DIR}/Utils/ERF_GTestImmersedAverageDown.cpp
       # The mismatch count reduces over the ranks: check it across ranks

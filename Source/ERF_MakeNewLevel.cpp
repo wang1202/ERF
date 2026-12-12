@@ -856,10 +856,18 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
         }
         rad_interp_from_coarse_pending[lev] = use_surface_only ? 1 : 0;
 
-        // SLM must allocate its exposed fields before ERF reads the WRF
-        // surface fields into them. NoahMP initialization remains deferred
-        // until the atmospheric state has been filled from coarse.
-        if (use_surface_only && solverChoice.lsm_type == LandSurfaceType::SLM) {
+        // SLM must allocate its exposed fields before ERF reads the level's own file into
+        // them (init_from_wrfinput, init_lsm_from_metgrid), whether or not the atmospheric
+        // state comes from the file too: a nest whose file starts after level 0 is made here,
+        // during the run (erf-model/ERF#5559). With its own file the level takes nothing from
+        // its parent, as in MakeNewLevelFromScratch, which also builds SLM before the read.
+        // SLM::Init takes only the layout of the still-empty state here, not its values: the
+        // canopy is set from the air by init_wrfinput_vars on the level's first
+        // Update_Lsm_Vars (a new SLM starts with first_step), after the state is filled, and
+        // the reference height from the terrain on its first Advance (initialize_zrefxy).
+        // NoahMP initialization remains deferred until the atmospheric state has been filled
+        // from coarse.
+        if (solverChoice.lsm_type == LandSurfaceType::SLM) {
             make_lsm_at_level(lev, false, lev-1, false, true);
             lsm_initialized = true;
         }
@@ -1072,6 +1080,7 @@ ERF::MakeNewLevelFromCoarse (int lev, Real time, const BoxArray& ba,
     // ********************************************************************************************
     // Create the SurfaceLayer arrays at this (new) level
     // ********************************************************************************************
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         const bool eb_surface_layer = static_cast<int>(ori) == Orientation::zlo() && use_eb_surface_layer();
@@ -1231,10 +1240,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // was lifted -- before that a level carrying this state could never be regridded.)
     //
     // t_sfc, q_sfc and, with the force-restore hydrology, its deep state and running totals
-    // (TwoStreamRadiation::seb_prognostic_fields).
+    // (ForceRestoreLand::seb_prognostic_fields).
     Vector<std::unique_ptr<MultiFab>> old_seb;
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         auto keep = [] (MultiFab* src) -> std::unique_ptr<MultiFab> {
             if (!src) { return nullptr; }
@@ -1243,7 +1251,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
             MultiFab::Copy(*dst, *src, 0, 0, src->nComp(), src->nGrowVect());
             return dst;
         };
-        for (MultiFab* f : two_stream_rad.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
+        for (MultiFab* f : force_restore_land.seb_prognostic_fields(lev)) { old_seb.push_back(keep(f)); }
     }
 
     // The EB factories of the new grids, which init_stuff defines the state with: built here,
@@ -1334,12 +1342,11 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // pre-regrid fields never covered -- start from the coarse surface rather than from
     // the scalar default, then copy the retained values on top wherever we still have them.
     //
-    if (solverChoice.rad_type == RadiationType::TwoStream &&
-        two_stream_rad.seb_prognostic_active())
+    if (force_restore_land.seb_prognostic_active())
     {
         if (lev > 0) { fill_seb_from_coarse(lev); }
 
-        const Vector<MultiFab*> new_seb = two_stream_rad.seb_prognostic_fields(lev);
+        const Vector<MultiFab*> new_seb = force_restore_land.seb_prognostic_fields(lev);
         AMREX_ALWAYS_ASSERT(new_seb.size() == old_seb.size());
         for (int i = 0; i < new_seb.size(); i++) {
             if (!new_seb[i] || !old_seb[i]) { continue; }
@@ -1839,6 +1846,7 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // ********************************************************************************************
     // Update the SurfaceLayer arrays at this level
     // ********************************************************************************************
+    apply_custom_binary_surface_data(lev, true);
     for (OrientationIter oit; oit; ++oit) {
         Orientation ori = oit();
         if (m_SurfaceLayer[ori] != nullptr) {
@@ -1891,6 +1899,15 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
     // The custom forcing of this level, on its new grids
     init_custom_forcing(lev, time);
 
+    // SHOC's carried state, on the new grids where the old ones cover them. Elsewhere SHOC
+    // starts afresh, as on a new level.
+    if (native_shoc_driver[lev] && native_shoc_driver[lev]->has_carried_state()) {
+        MultiFab shoc_carried(ba, dm, ShocDriver::NumCarried, 0);
+        ShocDriver::set_carried_state_unknown(shoc_carried);
+        native_shoc_driver[lev]->get_carried_state(shoc_carried);
+        native_shoc_driver[lev]->set_carried_state(shoc_carried);
+    }
+
     // Particle redistribute handled in timeStep() after regrid() completes.
     // Calling it here causes stale-grid crashes.
 }
@@ -1902,6 +1919,9 @@ ERF::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionMapp
 void
 ERF::ClearLevel (int lev)
 {
+    if (lev < static_cast<int>(mynnedmf_state.size()) && mynnedmf_state[lev]) {
+        mynnedmf_state[lev]->clear();
+    }
     if (micro) {
         micro->ClearLevel(lev);
         if (lev < static_cast<int>(qmoist.size())) { qmoist[lev].clear(); }
@@ -1915,6 +1935,11 @@ ERF::ClearLevel (int lev)
     }
     if (auxiliary_inert_tracer && auxiliary_inert_tracer->is_defined(lev)) {
         auxiliary_inert_tracer->destroy(lev);
+    }
+    // A fresh SHOC driver: the old one's diagnostics (the cloud fraction radiation reads)
+    // and carried state must not carry over to a level later made again on the same grids
+    if (native_shoc_driver[lev]) {
+        native_shoc_driver[lev] = std::make_unique<ShocDriver>(lev, solverChoice);
     }
     if (sbm_state_manager && sbm_state_manager->is_defined(lev)) {
         sbm_state_manager->destroy(lev);

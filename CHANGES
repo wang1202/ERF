@@ -1,4 +1,40 @@
 #26.12
+    -- Terrain from wrfinput and met_em files: new erf.terrain_reconstruction = average,
+       exact or lim4 chooses how the nodal heights are built from the file's cell-centered
+       heights, and the default is now lim4, a fourth-order reconstruction from the cells
+       around each node, limited so that it adds no grid-scale sawtooth (#5531) and keeps
+       flat regions flat. exact is the previous default; set erf.terrain_reconstruction =
+       exact to get the previous answers. erf.avg_grid_faces_to_nodes = true still selects
+       average, with a warning. Metgrid runs now anchor the file's PSFC at HGT_M rather
+       than at ERF's ground, which changes runs with average or lim4 but not with exact.
+       A restart warns if the checkpoint's terrain was built with another method
+    -- Line, plane and station samplers: new erf.line_sampling_start_time,
+       erf.plane_sampling_start_time and erf.station_sampling_start_time (seconds of elapsed
+       time, default 0) give the time before which a sampler writes nothing, as
+       erf.bndry_output_start_time does for the boundary planes. The samples after the
+       start time are those of a run without it; a step that ends within a hundredth of a
+       step of the start time counts as ending at it, which now also holds for
+       erf.bndry_output_start_time. Runs without the inputs do not change
+
+    -- Two-stream force-restore soil: new erf.radiation.seb_soil_freezing_enable (default
+       false) lets the soil water freeze and melt, after Boone et al. (2000), Sec. 3a: an
+       ice content in the surface layer and one in the layer below, the latent heat of
+       fusion in T_s and T_deep, and the pore space the ice takes in the runoff, the
+       drainage and the soil-water factor. Initial ice from
+       erf.radiation.seb_soil_ice_sfc_default and seb_soil_ice_deep_default. Needs
+       erf.radiation.seb_deep_prognostic_enable. Six new 2D plotfile fields
+       (seb_soil_ice_sfc, seb_soil_ice_deep and four running totals). Runs without the
+       input do not change
+
+    -- Two-stream force-restore snow layer (erf.radiation.seb_snow_enable): snow that
+       sublimates now takes the latent heat of fusion from the surface as well,
+       T_s -= L_f E_n dt / C_s before the melt, so the surface loses L_s = L_v + L_f per unit
+       mass of sublimated snow. It took L_v only. Runs with the snow layer and an upward
+       latent heat flux over snow change (a cooler snow surface, less melt); runs without
+       the snow layer do not. New 2D plotfile field seb_ground_heat_flux: the heat the last
+       force-restore update conducted into the deep soil, C_s (2 pi / tau) (T_s - T_deep),
+       added to the balance's ground heat flux term
+
     -- ERF no longer uses EKAT. RRTMGP's Kokkos now comes from the new Submodules/kokkos
        submodule (Kokkos 5.1.0, the version EKAT bundled, so answers do not change), and
        Submodules/ekat is gone; run git submodule update --init Submodules/kokkos after
@@ -132,6 +168,34 @@
        built with. A nest aloft, or one under erf.ibseb.two_stream_buildings or with a land-surface model,
        is unchanged.
        Answers change for runs with such a nest (TwoStream_PrognosticSEBShallowNest)
+
+    -- The force-restore snow layer (erf.radiation.seb_snow_enable) now runs with
+       erf.radiation.seb_vegetation_type, which used to stop the run at start-up. The snow
+       covers the canopy as it covers the ground (Douville et al. 1995, Eq. 8). New
+       erf.radiation.seb_snow_roughness (default false) moves the land roughness length of
+       the zlo surface layer toward that of snow (their Eqs. 9-10), the length
+       erf.radiation.seb_snow_roughness_length_m (default 0.001 m). Answers do not change
+       without the new input
+
+    -- The force-restore surface energy balance moves out of the two-stream radiation model
+       into its own class, ForceRestoreLand (Source/LandSurfaceModel/ForceRestore). It holds
+       the skin and soil state, hydrology, snow, surface maps, diagnostics and checkpoint;
+       the two-stream model supplies its radiative forcing. The erf.radiation.seb_* inputs,
+       the TwoStream_* checkpoint files and the plotfile names are unchanged, and answers
+       do not change. Aborts for a non-finite skin, soil or surface-map value now start with
+       ForceRestoreLand: instead of TwoStreamRadiation:
+
+    -- RRTMGP can drive the force-restore surface energy balance: erf.radiation_model =
+       RRTMGP with erf.radiation.seb_enable. The ground keeps the shortwave and longwave
+       down of each RRTMGP call and forms (1 - albedo) SW_down and
+       emissivity (LW_down - sigma T_s^4) with its current skin at every step; it is
+       RRTMGP's lower boundary, and the held fluxes are checkpointed (RRTMGP_Land_Down).
+       New 2D outputs seb_sw_down and seb_lw_down. Two-stream runs, and RRTMGP runs without
+       seb_enable, seb_diagnostic_enable or seb_prognostic_enable, do not change. RRTMGP decks
+       that set one of these switches used to ignore them; they now run the ground, which
+       changes their answers. With the ground, RRTMGP stops the run when
+       seb_use_radiation_fluxes is false, erf.rad_t_sfc is missing, or a land-surface, urban or
+       surface model or the topographic correction is selected.
 
 #26.11
     -- Implicit diffusion for all moist scalars (#4936)

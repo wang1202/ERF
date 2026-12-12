@@ -410,6 +410,9 @@ ERF::ERF_shared ()
     qheating_rates.resize(nlevs_max);
     rad_fluxes.resize(nlevs_max);
     two_stream_rad.resize(nlevs_max);
+    force_restore_land.resize(nlevs_max, solverChoice.radChoice);
+    two_stream_rad.attach_land(&force_restore_land);
+    rrtmgp_land.resize(nlevs_max, force_restore_land, solverChoice.radChoice);
 
     // NOTE: size lsm before readparams (chooses the model at all levels)
     lsm.ReSize(nlevs_max);
@@ -517,6 +520,17 @@ ERF::ERF_shared ()
     for (int lev = 0; lev <= max_level; ++lev) {
         if (solverChoice.turbChoice[lev].uses_native_shoc()) {
             native_shoc_driver[lev] = std::make_unique<ShocDriver>(lev, solverChoice);
+        }
+    }
+
+    mynnedmf_state.resize(nlevs_max);
+    for (int lev = 0; lev <= max_level; ++lev) {
+        if (solverChoice.turbChoice[lev].pbl_type == PBLType::MYNNEDMF) {
+            mynnedmf_state[lev] = std::make_unique<mynnedmf::MYNNEDMFState>(lev, SolverChoice::saturation_method);
+            // Top-down mixing is driven by the radiative cooling; without radiation it would do nothing
+            if (mynnedmf_state[lev]->options().topdown > 0 && solverChoice.rad_type == RadiationType::None) {
+                Abort("erf.mynnedmf.topdown = 1 needs a radiation model (erf.radiation_model)");
+            }
         }
     }
 

@@ -733,7 +733,11 @@ tiles. The plotfiles after 10 steps must agree to a relative tolerance of 1e-9
 the command line: the Deardorff closure, once with ``erf.vert_implicit = false``
 and once with the implicit vertical solve that ERF uses by default; the k-eqn
 closure with its PBL-height length cap; the MYNN25, MYNNEDMF, MYJ and native
-SHOC PBL schemes; Kessler microphysics on a moist sounding; and Smagorinsky on a
+SHOC PBL schemes; MYNNEDMF again with ``erf.mynnedmf.coupling = tendency``
+(``MYNNEDMF_Tendency``), in which the scheme's column solve, mass-flux transport
+included, updates the state itself, and with ``erf.most.pblh_calc = MYNNEDMF`` and
+``erf.most.include_wstar = true``, so that the scheme's PBL height reaches the
+surface fluxes; Kessler microphysics on a moist sounding; and Smagorinsky on a
 stretched mesh whose levels are chosen so that they sum to the top of the domain.
 With the FFT build, two more run the anelastic MidPoint integrator with the
 Deardorff closure and with Kessler microphysics.
@@ -901,7 +905,12 @@ patches meeting across a periodic boundary), and in double precision
 ``TerrainPoisson_Abort_MLMGNotConverged`` (MLMG stops with a message naming the inputs to
 change). In FFT builds ``TerrainPoisson_Hill_SolverAgreement``,
 ``TerrainPoisson_SlopingWalls_SolverAgreement`` and ``TerrainPoisson_OutflowFace_SolverAgreement``
-compare FFT-GMRES on one box with MLMG on split boxes, to 1e-8.
+compare FFT-GMRES on one box with MLMG on split boxes, to 1e-8. ``TerrainPoisson_StretchedWalls_SolverAgreement``
+and ``TerrainPoisson_PartialDepthStretched_SolverAgreement`` make the same comparison on a mesh
+stretched in z (first layer 20 m, ratio 1.1), the first inside slip walls and the second with a
+refined level that covers k = 4 to 11 of 16 layers, so that the slope term at the bottom and at the
+top of a region is taken with the same spacing by both operators
+(:ref:`subsec:TerrainStretchedTopSide`).
 
 Test Location: `Tests/test_files/TerrainPoisson_Hill`_
 
@@ -940,6 +949,21 @@ column, and with ``erf.v = 1`` the sampler prints the level it chose for each
 station. The deck lowers ``erf.station_buffer_steps`` to 2, well below its
 default of 100, so that a ten-step run exercises the flush path and, on the
 restart, the header check that fires with the first flush of the restarted run.
+
+``SamplerStartTime`` runs the same deck, with a vertical line and a horizontal
+plane added, without and with ``erf.line_sampling_start_time``,
+``erf.plane_sampling_start_time`` and ``erf.station_sampling_start_time``
+(``Tests/RunSamplerStartTime.cmake``). With them a sampler must write nothing
+before its start time, the station row at the initial condition included, and
+from then on what the run without them writes at the same steps: the line and
+plane plotfiles are compared at zero tolerance and the station rows as text, and
+so is the final plotfile, since a start time must not change the answer. The
+line is written every 2 steps and starts at a time it is written at; the plane is
+written at an interval in time and starts between two of its times, so that the
+test also pins that a start time does not shift the samples after it. Both tests
+set a time step of 0.125 s, so that the times are exact. ``StationSampling_StartTime_Restart``
+restarts from a checkpoint written before the stations' start time, when no
+station file exists yet, and requires the series of the run in one piece.
 
 Test Location: `Tests/test_files/StationSampling`_
 
@@ -1014,7 +1038,7 @@ Tiling and threading invariance
 A loop that iterates correctly over ``MFIter`` tiles does the same arithmetic on
 every cell as the untiled loop, only visiting the cells in a different order. So
 changing the tile size or the number of OpenMP threads must not change the
-answer, not even in the last bit. The tests labelled ``tiling`` check this. They
+answer, not even in the last bit. The tests labeled ``tiling`` check this. They
 are not part of the ``regression`` label, because each runs its deck six to ten
 times and is meant for an OpenMP build:
 
