@@ -415,9 +415,54 @@ ERF::AverageDownTo (int crse_lev, int scomp, int ncomp, bool do_full_state_and_m
             average_down_faces(rW_new[crse_lev+1], rW_new[crse_lev], refRatio(crse_lev), geom[crse_lev]);
         }
     } else {
-        EB_average_down_faces({&rU_new[crse_lev+1], &rV_new[crse_lev+1], &rW_new[crse_lev+1]},
-                            {&rU_new[crse_lev], &rV_new[crse_lev], &rW_new[crse_lev]},
-                            refRatio(crse_lev), 0);
+        if (solverChoice.compressibility_type[crse_lev] != CompressibilityType::FullyCompressible) {
+            // Preserve the projected coarse momentum on coarse/fine boundary faces (where only one
+            // adjacent coarse cell is covered by the fine level), so uncovered coarse cells next to
+            // the C/F interface remain divergence-free (cf. ERF::average_down_mass_flux).
+            const IntVect rr = refRatio(crse_lev);
+            const Periodicity cper = geom[crse_lev].periodicity();
+            const iMultiFab covered = amrex::makeFineMask(
+                grids[crse_lev], dmap[crse_lev], IntVect(1,1,1),
+                grids[crse_lev+1], rr, cper, 0, 1);
+
+            MultiFab u_save(rU_new[crse_lev].boxArray(), rU_new[crse_lev].DistributionMap(), 1, 0);
+            MultiFab v_save(rV_new[crse_lev].boxArray(), rV_new[crse_lev].DistributionMap(), 1, 0);
+            MultiFab w_save(rW_new[crse_lev].boxArray(), rW_new[crse_lev].DistributionMap(), 1, 0);
+            MultiFab::Copy(u_save, rU_new[crse_lev], 0, 0, 1, 0);
+            MultiFab::Copy(v_save, rV_new[crse_lev], 0, 0, 1, 0);
+            MultiFab::Copy(w_save, rW_new[crse_lev], 0, 0, 1, 0);
+
+            EB_average_down_faces({&rU_new[crse_lev+1], &rV_new[crse_lev+1], &rW_new[crse_lev+1]},
+                                  {&rU_new[crse_lev], &rV_new[crse_lev], &rW_new[crse_lev]},
+                                  rr, geom[crse_lev]);
+
+            for (MFIter mfi(covered, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                const Box xbx = mfi.nodaltilebox(0);
+                const Box ybx = mfi.nodaltilebox(1);
+                const Box zbx = mfi.nodaltilebox(2);
+                const auto c_arr  = covered.const_array(mfi);
+                const auto u_arr  = rU_new[crse_lev].array(mfi);
+                const auto v_arr  = rV_new[crse_lev].array(mfi);
+                const auto w_arr  = rW_new[crse_lev].array(mfi);
+                const auto us_arr = u_save.const_array(mfi);
+                const auto vs_arr = v_save.const_array(mfi);
+                const auto ws_arr = w_save.const_array(mfi);
+                ParallelFor(xbx, ybx, zbx,
+                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (c_arr(i-1,j,k) == 0 || c_arr(i,j,k) == 0) { u_arr(i,j,k) = us_arr(i,j,k); }
+                },
+                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (c_arr(i,j-1,k) == 0 || c_arr(i,j,k) == 0) { v_arr(i,j,k) = vs_arr(i,j,k); }
+                },
+                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                    if (c_arr(i,j,k-1) == 0 || c_arr(i,j,k) == 0) { w_arr(i,j,k) = ws_arr(i,j,k); }
+                });
+            }
+        } else {
+            EB_average_down_faces({&rU_new[crse_lev+1], &rV_new[crse_lev+1], &rW_new[crse_lev+1]},
+                                {&rU_new[crse_lev], &rV_new[crse_lev], &rW_new[crse_lev]},
+                                refRatio(crse_lev), 0);
+        }
     }
 
     for (int lev = crse_lev; lev <= crse_lev+1; lev++) {

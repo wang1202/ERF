@@ -68,6 +68,9 @@ FillZeroAreaFaceFluxes (MultiFab& phi, Array<MultiFab,AMREX_SPACEDIM>& fluxes,
             const Box rbx = phi[mfi].box() & geom.growPeriodicDomain(phi.nGrowVect());
             const auto rlo = lbound(rbx);
             const auto rhi = ubound(rbx);
+            auto is_filled = [=] AMREX_GPU_DEVICE (int ii, int jj, int kk) noexcept -> bool {
+                return p_arr(ii, jj, kk) < Real(1.e30);
+            };
 
             ParallelFor(xbx, ybx, zbx,
             // x-face
@@ -77,16 +80,16 @@ FillZeroAreaFaceFluxes (MultiFab& phi, Array<MultiFab,AMREX_SPACEDIM>& fluxes,
                     if (!u_cflag(i,j,k).isCovered()) {
                         if (cflag(i,j,k).isCovered() && !cflag(i-1,j,k).isCovered()) {
                             // Extrapolate from the uncovered side, at i-1 and below
-                            if (i-3 >= rlo.x) {
+                            if (i-3 >= rlo.x && is_filled(i-3,j,k) && is_filled(i-2,j,k) && is_filled(i-1,j,k)) {
                                 fx(i,j,k) = dxInv[0] * (p_arr(i-3,j,k) - three*p_arr(i-2,j,k) + two*p_arr(i-1,j,k));
-                            } else if (i-2 >= rlo.x) {
+                            } else if (i-2 >= rlo.x && is_filled(i-2,j,k) && is_filled(i-1,j,k)) {
                                 fx(i,j,k) = dxInv[0] * (p_arr(i-1,j,k) - p_arr(i-2,j,k));
                             }
                         } else if (cflag(i-1,j,k).isCovered() && !cflag(i,j,k).isCovered()) {
                             // Extrapolate from the uncovered side, at i and above
-                            if (i+2 <= rhi.x) {
+                            if (i+2 <= rhi.x && is_filled(i,j,k) && is_filled(i+1,j,k) && is_filled(i+2,j,k)) {
                                 fx(i,j,k) = dxInv[0] * (three*p_arr(i+1,j,k) - p_arr(i+2,j,k) - two*p_arr(i,j,k));
-                            } else if (i+1 <= rhi.x) {
+                            } else if (i+1 <= rhi.x && is_filled(i,j,k) && is_filled(i,j+1,k)) {
                                 fx(i,j,k) = dxInv[0] * (p_arr(i+1,j,k) - p_arr(i,j,k));
                             }
                         }
@@ -100,16 +103,16 @@ FillZeroAreaFaceFluxes (MultiFab& phi, Array<MultiFab,AMREX_SPACEDIM>& fluxes,
                     if (!v_cflag(i,j,k).isCovered()) {
                         if (cflag(i,j,k).isCovered() && !cflag(i,j-1,k).isCovered()) {
                             // Extrapolate from the uncovered side, at j-1 and below
-                            if (j-3 >= rlo.y) {
+                            if (j-3 >= rlo.y && is_filled(i,j-3,k) && is_filled(i,j-2,k) && is_filled(i,j-1,k)) {
                                 fy(i,j,k) = dxInv[1] * (p_arr(i,j-3,k) - three*p_arr(i,j-2,k) + two*p_arr(i,j-1,k));
-                            } else if (j-2 >= rlo.y) {
+                            } else if (j-2 >= rlo.y && is_filled(i,j-2,k) && is_filled(i,j-1,k)) {
                                 fy(i,j,k) = dxInv[1] * (p_arr(i,j-1,k) - p_arr(i,j-2,k));
                             }
                         } else if (cflag(i,j-1,k).isCovered() && !cflag(i,j,k).isCovered()) {
                             // Extrapolate from the uncovered side, at j and above
-                            if (j+2 <= rhi.y) {
+                            if (j+2 <= rhi.y && is_filled(i,j,k) && is_filled(i,j+1,k) && is_filled(i,j+2,k)) {
                                 fy(i,j,k) = dxInv[1] * (three*p_arr(i,j+1,k) - p_arr(i,j+2,k) - two*p_arr(i,j,k));
-                            } else if (j+1 <= rhi.y) {
+                            } else if (j+1 <= rhi.y && is_filled(i,j,k) && is_filled(i,j+1,k)) {
                                 fy(i,j,k) = dxInv[1] * (p_arr(i,j+1,k) - p_arr(i,j,k));
                             }
                         }
@@ -123,16 +126,16 @@ FillZeroAreaFaceFluxes (MultiFab& phi, Array<MultiFab,AMREX_SPACEDIM>& fluxes,
                     if (!w_cflag(i,j,k).isCovered()) {
                         if (cflag(i,j,k).isCovered() && !cflag(i,j,k-1).isCovered()) {
                             // Extrapolate from the uncovered side, at k-1 and below
-                            if (k-3 >= rlo.z) {
+                            if (k-3 >= rlo.z && is_filled(i,j,k-3) && is_filled(i,j,k-2) && is_filled(i,j,k-1)) {
                                 fz(i,j,k) = dxInv[2] * (p_arr(i,j,k-3) - three*p_arr(i,j,k-2) + two*p_arr(i,j,k-1));
-                            } else if (k-2 >= rlo.z) {
+                            } else if (k-2 >= rlo.z && is_filled(i,j,k-2) && is_filled(i,j,k-1)) {
                                 fz(i,j,k) = dxInv[2] * (p_arr(i,j,k-1) - p_arr(i,j,k-2));
                             }
                         } else if (cflag(i,j,k-1).isCovered() && !cflag(i,j,k).isCovered()) {
                             // Extrapolate from the uncovered side, at k and above
-                            if (k+2 <= rhi.z) {
+                            if (k+2 <= rhi.z && is_filled(i,j,k) && is_filled(i,j,k+1) && is_filled(i,j,k+2)) {
                                 fz(i,j,k) = dxInv[2] * (three*p_arr(i,j,k+1) - p_arr(i,j,k+2) - two*p_arr(i,j,k));
-                            } else if (k+1 <= rhi.z) {
+                            } else if (k+1 <= rhi.z && is_filled(i,j,k) && is_filled(i,j,k+1)) {
                                 fz(i,j,k) = dxInv[2] * (p_arr(i,j,k+1) - p_arr(i,j,k));
                             }
                         }

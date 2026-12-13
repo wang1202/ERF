@@ -7,13 +7,34 @@
 
 #include <iostream>
 #include <fstream>
+#include <type_traits>
 #include <AMReX_Vector.H>
+
+namespace erf_eb_scal_adv_detail {
+
+template <typename InterpT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int avail_stencil_cells (int n_lo, int n_hi, amrex::Real vel, amrex::Real upw_frac, int ncells) noexcept
+{
+    constexpr bool is_centered = std::is_same_v<InterpT, CENTERED2> ||
+                                 std::is_same_v<InterpT, CENTERED4> ||
+                                 std::is_same_v<InterpT, CENTERED6>;
+    if (is_centered || upw_frac < amrex::Real(1.0) || vel == amrex::Real(0.0)) {
+        return amrex::min(n_lo, n_hi);
+    }
+    const int req_dnw = amrex::max(1, ncells - 1);
+    const int n_upw   = (vel > amrex::Real(0.0)) ? n_lo : n_hi;
+    const int n_dnw   = (vel > amrex::Real(0.0)) ? n_hi : n_lo;
+    return (n_dnw >= req_dnw) ? n_upw : amrex::min(n_upw, n_dnw + 1);
+}
+
+} // namespace erf_eb_scal_adv_detail
 
 /**
  * \brief Build EB scalar fluxes with selected horizontal and vertical interpolation.
  *
  * The wrapper reduces interpolation order locally when covered EB cells truncate
- * the upwind stencil.
+ * the upwind or downwind stencil.
  *
  * \tparam InterpType_H Horizontal interpolation functor.
  * \tparam InterpType_V Vertical interpolation functor.
@@ -43,7 +64,14 @@ EBAdvectionSrcForScalarsWrapper (const amrex::Box& bx,
 
     // Instantiate structs for lower-order vert/horiz interp
     CENTERED2 interp_prim_CEN2(cell_prim, 0);
+    CENTERED4 interp_prim_CEN4(cell_prim, 0);
     UPWIND3   interp_prim_UPW3(cell_prim, horiz_upw_frac);
+    constexpr bool h_is_cen = std::is_same_v<InterpType_H, CENTERED2> ||
+                              std::is_same_v<InterpType_H, CENTERED4> ||
+                              std::is_same_v<InterpType_H, CENTERED6>;
+    constexpr bool v_is_cen = std::is_same_v<InterpType_V, CENTERED2> ||
+                              std::is_same_v<InterpType_V, CENTERED4> ||
+                              std::is_same_v<InterpType_V, CENTERED6>;
 
     const amrex::Box xbx = amrex::surroundingNodes(bx,0).grow(amrex::IntVect(0, 1, 1));
     const amrex::Box ybx = amrex::surroundingNodes(bx,1).grow(amrex::IntVect(1, 0, 1));
@@ -53,42 +81,25 @@ EBAdvectionSrcForScalarsWrapper (const amrex::Box& bx,
     {
         const int cons_index = icomp + n;
 
-        if ( ax_arr(i,j,k) > zero ) // Do we need a threshold value for the area fraction to avoid infinitesimal fractions?
+        if ( ax_arr(i,j,k) > zero )
         {
-            // Find the highest upwind order based on the cell flag
-
-            int icell = 0;
-
-            if (avg_xmom(i,j,k)>zero)
-            {
-                for (int ii=0; ii<ncells_h; ++ii) {
-                    if (cellflag(i-ii-1,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-            else if (avg_xmom(i,j,k)<zero)
-            {
-                for (int ii=0; ii<ncells_h; ++ii) {
-                    if (cellflag(i+ii,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-
-            // Interpolate the scalar variable (cell_prim) using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int ii = 0; ii < ncells_h && !cellflag(i-ii-1,j,k).isCovered(); ++ii) { ++n_lo; }
+            for (int ii = 0; ii < ncells_h && !cellflag(i+ii  ,j,k).isCovered(); ++ii) { ++n_hi; }
+            const int icell = erf_eb_scal_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, avg_xmom(i,j,k), horiz_upw_frac, ncells_h);
 
             const int prim_index = cons_index - 1;
             amrex::Real interpx(zero);
 
-            if (icell==ncells_h) {
+            if (icell == ncells_h) {
                 interp_prim_h.InterpolateInX(i,j,k,prim_index,interpx,avg_xmom(i,j,k));
-            } else {
-                if (icell==1) {
-                    interp_prim_CEN2.InterpolateInX(i,j,k,prim_index,interpx,avg_xmom(i,j,k));
-                } else if (icell==2) {
+            } else if (icell <= 1) {
+                interp_prim_CEN2.InterpolateInX(i,j,k,prim_index,interpx,avg_xmom(i,j,k));
+            } else if (icell == 2) {
+                if (h_is_cen) {
+                    interp_prim_CEN4.InterpolateInX(i,j,k,prim_index,interpx,avg_xmom(i,j,k));
+                } else {
                     interp_prim_UPW3.InterpolateInX(i,j,k,prim_index,interpx,avg_xmom(i,j,k));
                 }
             }
@@ -106,40 +117,23 @@ EBAdvectionSrcForScalarsWrapper (const amrex::Box& bx,
 
         if ( ay_arr(i,j,k) > zero )
         {
-            // Find the highest upwind order based on the cell flag
-
-            int jcell = 0;
-
-            if (avg_ymom(i,j,k)>zero)
-            {
-                for (int jj=0; jj<ncells_h; ++jj) {
-                    if (cellflag(i,j-jj-1,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-            else if (avg_ymom(i,j,k)<zero)
-            {
-                for (int jj=0; jj<ncells_h; ++jj) {
-                    if (cellflag(i,j+jj,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-
-            // Interpolate the scalar variable (cell_prim) using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int jj = 0; jj < ncells_h && !cellflag(i,j-jj-1,k).isCovered(); ++jj) { ++n_lo; }
+            for (int jj = 0; jj < ncells_h && !cellflag(i,j+jj  ,k).isCovered(); ++jj) { ++n_hi; }
+            const int jcell = erf_eb_scal_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, avg_ymom(i,j,k), horiz_upw_frac, ncells_h);
 
             const int prim_index = cons_index - 1;
             amrex::Real interpy(zero);
 
-            if (jcell==ncells_h) {
+            if (jcell == ncells_h) {
                 interp_prim_h.InterpolateInY(i,j,k,prim_index,interpy,avg_ymom(i,j,k));
-            } else {
-                if (jcell==1) {
-                    interp_prim_CEN2.InterpolateInY(i,j,k,prim_index,interpy,avg_ymom(i,j,k));
-                } else if (jcell==2) {
+            } else if (jcell <= 1) {
+                interp_prim_CEN2.InterpolateInY(i,j,k,prim_index,interpy,avg_ymom(i,j,k));
+            } else if (jcell == 2) {
+                if (h_is_cen) {
+                    interp_prim_CEN4.InterpolateInY(i,j,k,prim_index,interpy,avg_ymom(i,j,k));
+                } else {
                     interp_prim_UPW3.InterpolateInY(i,j,k,prim_index,interpy,avg_ymom(i,j,k));
                 }
             }
@@ -159,40 +153,23 @@ EBAdvectionSrcForScalarsWrapper (const amrex::Box& bx,
 
         if ( az_arr(i,j,k) > zero )
         {
-            // Find the highest upwind order based on the cell flag
-
-            int kcell = 0;
-
-            if (avg_zmom(i,j,k)>zero)
-            {
-                for (int kk=0; kk<ncells_v; ++kk) {
-                    if (cellflag(i,j,k-kk-1).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-            else if (avg_zmom(i,j,k)<zero)
-            {
-                for (int kk=0; kk<ncells_v; ++kk) {
-                    if (cellflag(i,j,k+kk).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-
-            // Interpolate the scalar variable (cell_prim) using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int kk = 0; kk < ncells_v && !cellflag(i,j,k-kk-1).isCovered(); ++kk) { ++n_lo; }
+            for (int kk = 0; kk < ncells_v && !cellflag(i,j,k+kk  ).isCovered(); ++kk) { ++n_hi; }
+            const int kcell = erf_eb_scal_adv_detail::avail_stencil_cells<InterpType_V>(
+                n_lo, n_hi, avg_zmom(i,j,k), vert_upw_frac, ncells_v);
 
             const int prim_index = cons_index - 1;
             amrex::Real interpz(zero);
 
-            if (kcell==ncells_v) {
+            if (kcell == ncells_v) {
                 interp_prim_v.InterpolateInZ(i,j,k,prim_index,interpz,avg_zmom(i,j,k));
-            } else {
-                if (kcell==1) {
-                    interp_prim_CEN2.InterpolateInZ(i,j,k,prim_index,interpz,avg_zmom(i,j,k));
-                } else if (kcell==2) {
+            } else if (kcell <= 1) {
+                interp_prim_CEN2.InterpolateInZ(i,j,k,prim_index,interpz,avg_zmom(i,j,k));
+            } else if (kcell == 2) {
+                if (v_is_cen) {
+                    interp_prim_CEN4.InterpolateInZ(i,j,k,prim_index,interpz,avg_zmom(i,j,k));
+                } else {
                     interp_prim_UPW3.InterpolateInZ(i,j,k,prim_index,interpz,avg_zmom(i,j,k));
                 }
             }

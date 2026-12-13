@@ -179,6 +179,10 @@ void ERF::project_initial_velocity (int lev, double time, double l_dt)
         c_vfrac = &((get_eb(lev).get_const_factory())->getVolFrac());
     }
 
+    rU_new[lev].setVal(0.0);
+    rV_new[lev].setVal(0.0);
+    rW_new[lev].setVal(0.0);
+
     VelocityToMomentum(vars_new[lev][Vars::xvel], IntVect{0},
                        vars_new[lev][Vars::yvel], IntVect{0},
                        vars_new[lev][Vars::zvel], IntVect{0},
@@ -707,6 +711,12 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
 #else
         if_solve_with_mlmg = true;
 #endif
+    }
+
+    if (solverChoice.terrain_type == TerrainType::EB) {
+        mom_mf[IntVars::xmom].FillBoundary(geom_tmp[0].periodicity());
+        mom_mf[IntVars::ymom].FillBoundary(geom_tmp[0].periodicity());
+        mom_mf[IntVars::zmom].FillBoundary(geom_tmp[0].periodicity());
     }
 
     for (int ireg = 0; ireg < regions.size(); ++ireg)
@@ -1369,6 +1379,12 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
     MultiFab::Add(mom_mf[IntVars::xmom],fluxes[0][0],0,0,1,0);
     MultiFab::Add(mom_mf[IntVars::ymom],fluxes[0][1],0,0,1,0);
     MultiFab::Add(mom_mf[IntVars::zmom],fluxes[0][2],0,0,1,0);
+
+    if (solverChoice.terrain_type == TerrainType::EB) {
+        mom_mf[IntVars::xmom].FillBoundary(geom_tmp[0].periodicity());
+        mom_mf[IntVars::ymom].FillBoundary(geom_tmp[0].periodicity());
+        mom_mf[IntVars::zmom].FillBoundary(geom_tmp[0].periodicity());
+    }
 
     gradp[lev][GpVars::gpx].FillBoundary(geom_tmp[0].periodicity());
     gradp[lev][GpVars::gpy].FillBoundary(geom_tmp[0].periodicity());

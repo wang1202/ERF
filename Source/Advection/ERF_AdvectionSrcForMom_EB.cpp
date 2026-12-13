@@ -84,7 +84,7 @@ AdvectionSrcForMom_EB ( const MFIter& mfi,
 {
     BL_PROFILE_VAR("AdvectionSrcForMom_EB", AdvectionSrcForMom_EB);
 
-    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0);
+    AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0 || lo_z_face < 0);
 
     auto dxInv = cellSizeInv[0], dyInv = cellSizeInv[1], dzInv = cellSizeInv[2];
 

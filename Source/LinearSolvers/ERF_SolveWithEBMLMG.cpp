@@ -170,6 +170,7 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
     // non-periodic direction are still unfilled; FillZeroAreaFaceFluxes detects that and
     // drops to a lower order one-sided form there.
     MultiFab phi_ext(phi[0].boxArray(), phi[0].DistributionMap(), 1, 3);
+    phi_ext.setVal(Real(1.e35));
     MultiFab::Copy(phi_ext, phi[0], 0, 0, 1, 0);
     phi_ext.FillBoundary(geom.periodicity());
 

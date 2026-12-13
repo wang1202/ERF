@@ -3,6 +3,8 @@
  */
 #include "ERF.H"
 #include "ERF_Utils.H"
+#include <AMReX_MultiFabUtil_C.H>
+#include <AMReX_EBMultiFabUtil_C.H>
 
 using namespace amrex;
 
@@ -33,8 +35,61 @@ void ERF::compute_divergence (int lev, MultiFab& rhs,
     // ****************************************************************************
     if (solverChoice.terrain_type == TerrainType::EB)
     {
-        bool already_on_centroids = true;
-        EB_computeDivergence(rhs, rho0_u_const, geom_at_lev, already_on_centroids);
+        // Momenta live on face centers; interpolate tangentially to face centroids
+        // using the exact same cc_mask (notcovered = 0 at coarse/fine boundaries)
+        // as MLEBABecLap::Fapply and physbnd_mask in ERF_AdvanceDycore.cpp.
+        const auto& factory = dynamic_cast<EBFArrayBoxFactory const&>(rhs.Factory());
+        const auto& flags   = factory.getMultiEBCellFlagFab();
+        const auto& vfrac   = factory.getVolFrac();
+        const auto& area    = factory.getAreaFrac();
+        const auto& fcent   = factory.getFaceCent();
+
+        iMultiFab cc_mask(rhs.boxArray(), rhs.DistributionMap(), 1, 1);
+        cc_mask.BuildMask(geom_at_lev.Domain(), geom_at_lev.periodicity(), 1, 0, 0, 1);
+
+        const int ncomp_div = rhs.nComp();
+#ifdef _OPENMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(rhs, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            const auto& flagfab = flags[mfi];
+            Array4<Real> const& divuarr = rhs.array(mfi);
+            Array4<Real const> const& uarr = rho0_u_const[0]->const_array(mfi);
+            Array4<Real const> const& varr = rho0_u_const[1]->const_array(mfi);
+            Array4<Real const> const& warr = rho0_u_const[2]->const_array(mfi);
+
+            const auto fabtyp = flagfab.getType(bx);
+            if (fabtyp == FabType::covered) {
+                ParallelFor(bx, ncomp_div, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+                {
+                    divuarr(i,j,k,n) = Real(0.0);
+                });
+            } else if (fabtyp == FabType::regular) {
+                ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+                {
+                    amrex_compute_divergence(Box(IntVect(i,j,k), IntVect(i,j,k)),
+                                             divuarr, uarr, varr, warr, dxInv);
+                });
+            } else {
+                Array4<int const> const& ccm  = cc_mask.const_array(mfi);
+                Array4<Real const> const& vol = vfrac.const_array(mfi);
+                Array4<Real const> const& apx = area[0]->const_array(mfi);
+                Array4<Real const> const& apy = area[1]->const_array(mfi);
+                Array4<Real const> const& apz = area[2]->const_array(mfi);
+                Array4<Real const> const& fcx = fcent[0]->const_array(mfi);
+                Array4<Real const> const& fcy = fcent[1]->const_array(mfi);
+                Array4<Real const> const& fcz = fcent[2]->const_array(mfi);
+                Array4<EBCellFlag const> const& flagarr = flagfab.const_array();
+                ParallelFor(bx, ncomp_div, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+                {
+                    eb_compute_divergence(i,j,k,n, divuarr, uarr, varr, warr,
+                                          ccm, flagarr, vol, apx, apy, apz,
+                                          fcx, fcy, fcz, dxInv, /*already_on_centroids=*/false);
+                });
+            }
+        }
     }
     // With map factors other than one, ConstantDz uses the general form below (ax = ay = dJ = 1)
     else if (SolverChoice::mesh_type == MeshType::ConstantDz && !has_nonunit_mapfac(lev))

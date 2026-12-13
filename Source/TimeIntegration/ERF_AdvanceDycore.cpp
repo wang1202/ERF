@@ -833,7 +833,8 @@ void ERF::advance_dycore (int level,
     if (l_eb_terrain) {
         for (int i = 0; i < IntVars::NumTypes; ++i) {
             physbnd_mask[i].define(state_old[i].boxArray(), state_old[i].DistributionMap(), 1, 1);
-            physbnd_mask[i].BuildMask(fine_geom.Domain(), fine_geom.periodicity(), 1, 1, 0, 1);
+            // Match MLEBABecLap::m_cc_mask (notcovered = 0 at coarse/fine boundaries)
+            physbnd_mask[i].BuildMask(fine_geom.Domain(), fine_geom.periodicity(), 1, 0, 0, 1);
         }
     }
 

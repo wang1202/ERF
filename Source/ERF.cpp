@@ -1870,31 +1870,38 @@ ERF::post_timestep (int nstep, double time, double dt_lev0)
             // itself and back again is not exact in floating point and changed every cell of the
             // level by round-off; the correction is zero away from the coarse/fine boundary, so
             // there the state is left exactly as it is.
-            MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
-                                 vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
-            reflux_corr.setVal(zero);
-            getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
+            // On anelastic EB levels, YAFluxRegister does not carry EB face area fractions or
+            // cf_anelastic_flux_match, while density is held fixed (not refluxed); applying
+            // uncompensated scalar refluxing across EB-cut coarse/fine interfaces corrupts
+            // uniform freestream scalars.
+            if (!(solverChoice.terrain_type == TerrainType::EB && solverChoice.fixed_density[lev]))
+            {
+                MultiFab reflux_corr(vars_new[lev][Vars::cons].boxArray(),
+                                     vars_new[lev][Vars::cons].DistributionMap(), nreflux, 0);
+                reflux_corr.setVal(zero);
+                getAdvFluxReg(lev+1)->Reflux(reflux_corr, reflux_comp, 0, nreflux);
 
-            for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
-                const Box& bx = mfi.tilebox();
-                const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
-                const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
-                const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
-                const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
-                if (SolverChoice::mesh_type == MeshType::ConstantDz) {
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
-                    });
-                } else {
-                    const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
-                    ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
-                    {
-                        cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
-                                                       / detJ_arr(i,j,k);
-                    });
-                }
-            } // mfi
+                for (MFIter mfi(vars_new[lev][Vars::cons], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.tilebox();
+                    const Array4<      Real> cons_arr = vars_new[lev][Vars::cons].array(mfi);
+                    const Array4<const Real> corr_arr = reflux_corr.const_array(mfi);
+                    const Array4<const Real>  mfx_arr = mapfac[lev][MapFacType::m_x]->const_array(mfi);
+                    const Array4<const Real>  mfy_arr = mapfac[lev][MapFacType::m_y]->const_array(mfi);
+                    if (SolverChoice::mesh_type == MeshType::ConstantDz) {
+                        ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+                        {
+                            cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0));
+                        });
+                    } else {
+                        const Array4<const Real>   detJ_arr = detJ_cc[lev]->const_array(mfi);
+                        ParallelFor(bx, nreflux, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
+                        {
+                            cons_arr(i,j,k,reflux_comp+n) += corr_arr(i,j,k,n) * (mfx_arr(i,j,0)*mfy_arr(i,j,0))
+                                                           / detJ_arr(i,j,k);
+                        });
+                    }
+                } // mfi
+            }
 
             // We need to do this before anything else because refluxing changes the
             // values of coarse cells underneath fine grids with the assumption they'll

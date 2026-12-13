@@ -337,13 +337,13 @@ init_custom_pert (const Config& cfg,
             amrex::Real mode_a = zero, mode_b = zero;
             scalar_modes_ab(x, y, z, k0, mode_a, mode_b);
             const amrex::Real rc = cfg.corr_target;
-            const amrex::Real orth = std::sqrt(amrex::max(zero, one - rc * rc));
+            const amrex::Real orth = std::sqrt(amrex::max(amrex::Real(0), one - rc * rc));
             const amrex::Real mode_q = rc * mode_a + orth * mode_b;
 
             state_pert(i, j, k, RhoTheta_comp)  = rho0 * (cfg.theta_pert_amp * mode_a);
             state_pert(i, j, k, RhoScalar_comp) = rho0 * (cfg.scalar_pert_amp * mode_q);
             if (has_moisture) {
-                const amrex::Real qv_loc = amrex::max(zero, cfg.qv_mean + cfg.qt_pert_amp * mode_q);
+                const amrex::Real qv_loc = amrex::max(amrex::Real(0), cfg.qv_mean + cfg.qt_pert_amp * mode_q);
                 state_pert(i, j, k, RhoQ1_comp) = rho0 * qv_loc;
                 state_pert(i, j, k, RhoQ2_comp) = rho0 * cfg.qc_mean;
             }

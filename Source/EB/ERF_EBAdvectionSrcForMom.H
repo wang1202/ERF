@@ -2,8 +2,29 @@
  * \file ERF_EBAdvectionSrcForMom.H
  * \brief Defines EB momentum-advection flux builders for higher-order stencils.
  */
+#include <type_traits>
 #include <ERF_IndexDefines.H>
 #include <ERF_Interpolation.H>
+
+namespace erf_eb_mom_adv_detail {
+
+template <typename InterpT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int avail_stencil_cells (int n_lo, int n_hi, amrex::Real vel, amrex::Real upw_frac, int ncells) noexcept
+{
+    constexpr bool is_centered = std::is_same_v<InterpT, CENTERED2> ||
+                                 std::is_same_v<InterpT, CENTERED4> ||
+                                 std::is_same_v<InterpT, CENTERED6>;
+    if (is_centered || upw_frac < amrex::Real(1.0) || vel == amrex::Real(0.0)) {
+        return amrex::min(n_lo, n_hi);
+    }
+    const int req_dnw = amrex::max(1, ncells - 1);
+    const int n_upw   = (vel > amrex::Real(0.0)) ? n_lo : n_hi;
+    const int n_dnw   = (vel > amrex::Real(0.0)) ? n_hi : n_lo;
+    return (n_dnw >= req_dnw) ? n_upw : amrex::min(n_upw, n_dnw + 1);
+}
+
+} // namespace erf_eb_mom_adv_detail
 
 /**
  * \brief Build EB momentum fluxes with selected horizontal and vertical interpolation.
@@ -70,7 +91,15 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
     CENTERED2 interp_u_CEN2(u, 0);
     CENTERED2 interp_v_CEN2(v, 0);
     CENTERED2 interp_w_CEN2(w, 0);
+    CENTERED4 interp_u_CEN4(u, 0);
+    CENTERED4 interp_v_CEN4(v, 0);
     CENTERED4 interp_w_CEN4(w, 0);
+    constexpr bool h_is_cen = std::is_same_v<InterpType_H, CENTERED2> ||
+                              std::is_same_v<InterpType_H, CENTERED4> ||
+                              std::is_same_v<InterpType_H, CENTERED6>;
+    constexpr bool v_is_cen = std::is_same_v<InterpType_V, CENTERED2> ||
+                              std::is_same_v<InterpType_V, CENTERED4> ||
+                              std::is_same_v<InterpType_V, CENTERED6>;
 
     UPWIND3   interp_u_UPW3_horz(u, upw_frac_h); UPWIND3 interp_u_UPW3_vert(u, upw_frac_v);
     UPWIND3   interp_v_UPW3_horz(v, upw_frac_h); UPWIND3 interp_v_UPW3_vert(v, upw_frac_v);
@@ -103,36 +132,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_u_avg = myhalf * (rho_u(i-1,j,k) * mf_uy_inv(i-1,j,0) + rho_u(i,j,k) * mf_uy_inv(i,j,0));
 
-            int icell = 0;
-
-            if (rho_u_avg>zero)
-            {
-                for (int ii=0; ii<ncells_u_horz; ++ii) {
-                    if (u_cflag(i-ii-1,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-            else if (rho_u_avg<zero)
-            {
-                for (int ii=0; ii<ncells_u_horz; ++ii) {
-                    if (u_cflag(i+ii,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-
-            // Interpolate u using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int ii = 0; ii < ncells_u_horz && !u_cflag(i-ii-1,j,k).isCovered(); ++ii) { ++n_lo; }
+            for (int ii = 0; ii < ncells_u_horz && !u_cflag(i+ii  ,j,k).isCovered(); ++ii) { ++n_hi; }
+            const int icell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_u_horz);
 
             amrex::Real interpx = zero;
             if (icell==ncells_u_horz) {
                 interp_u_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-            } else {
-                if (icell<=1) {
-                    interp_u_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-                } else if (icell==2) {
+            } else if (icell<=1) {
+                interp_u_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+            } else if (icell==2) {
+                if (h_is_cen) {
+                    interp_u_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                } else {
                     interp_u_UPW3_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
                 }
             }
@@ -152,36 +166,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_v_avg = myhalf * (rho_v(i,j,k) * mf_vx_inv(i,j,0) + rho_v(i-1,j,k) * mf_vx_inv(i-1,j,0));
 
-            int jcell = 0;
-
-            if (rho_v_avg>zero)
-            {
-                for (int jj=0; jj<ncells_u_horz; ++jj) {
-                    if (u_cflag(i,j-jj-1,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-            else if (rho_v_avg<zero)
-            {
-                for (int jj=0; jj<ncells_u_horz; ++jj) {
-                    if (u_cflag(i,j+jj,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-
-            // Interpolate u using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int jj = 0; jj < ncells_u_horz && !u_cflag(i,j-jj-1,k).isCovered(); ++jj) { ++n_lo; }
+            for (int jj = 0; jj < ncells_u_horz && !u_cflag(i,j+jj  ,k).isCovered(); ++jj) { ++n_hi; }
+            const int jcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_u_horz);
 
             amrex::Real interpy = zero;
             if (jcell==ncells_u_horz) {
                 interp_u_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-            } else {
-                if (jcell<=1) {
-                    interp_u_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-                } else if (jcell==2) {
+            } else if (jcell<=1) {
+                interp_u_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+            } else if (jcell==2) {
+                if (h_is_cen) {
+                    interp_u_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                } else {
                     interp_u_UPW3_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
                 }
             }
@@ -201,36 +200,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_w_avg = myhalf * (rho_w(i,j,k) + rho_w(i-1,j,k));
 
-            int kcell = 0;
-
-            if (rho_w_avg>zero)
-            {
-                for (int kk=0; kk<ncells_u_vert; ++kk) {
-                    if (u_cflag(i,j,k-kk-1).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-            else if (rho_w_avg<zero)
-            {
-                for (int kk=0; kk<ncells_u_vert; ++kk) {
-                    if (u_cflag(i,j,k+kk).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-
-            // Interpolate u using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int kk = 0; kk < ncells_u_vert && !u_cflag(i,j,k-kk-1).isCovered(); ++kk) { ++n_lo; }
+            for (int kk = 0; kk < ncells_u_vert && !u_cflag(i,j,k+kk  ).isCovered(); ++kk) { ++n_hi; }
+            const int kcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_V>(
+                n_lo, n_hi, rho_w_avg, upw_frac_v, ncells_u_vert);
 
             amrex::Real interpz = zero;
             if (kcell==ncells_u_vert) {
                 interp_u_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-            } else {
-                if (kcell<=1) {
-                    interp_u_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-                } else if (kcell==2) {
+            } else if (kcell<=1) {
+                interp_u_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+            } else if (kcell==2) {
+                if (v_is_cen) {
+                    interp_u_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                } else {
                     interp_u_UPW3_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                 }
             }
@@ -256,36 +240,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_u_avg = myhalf * (rho_u(i,j,k) * mf_uy_inv(i,j,0) + rho_u(i,j-1,k) * mf_uy_inv(i,j-1,0));
 
-            int icell = 0;
-
-            if (rho_u_avg>zero)
-            {
-                for (int ii=0; ii<ncells_v_horz; ++ii) {
-                    if (v_cflag(i-ii-1,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-            else if (rho_u_avg<zero)
-            {
-                for (int ii=0; ii<ncells_v_horz; ++ii) {
-                    if (v_cflag(i+ii,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-
-            // Interpolate v using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int ii = 0; ii < ncells_v_horz && !v_cflag(i-ii-1,j,k).isCovered(); ++ii) { ++n_lo; }
+            for (int ii = 0; ii < ncells_v_horz && !v_cflag(i+ii  ,j,k).isCovered(); ++ii) { ++n_hi; }
+            const int icell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_v_horz);
 
             amrex::Real interpx = zero;
             if (icell==ncells_v_horz) {
                 interp_v_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-            } else {
-                if (icell<=1) {
-                    interp_v_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-                } else if (icell==2) {
+            } else if (icell<=1) {
+                interp_v_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+            } else if (icell==2) {
+                if (h_is_cen) {
+                    interp_v_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                } else {
                     interp_v_UPW3_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
                 }
             }
@@ -305,36 +274,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_v_avg = myhalf * (rho_v(i,j,k) * mf_vx_inv(i,j,0) + rho_v(i,j-1,k) * mf_vx_inv(i,j-1,0));
 
-            int jcell = 0;
-
-            if (rho_v_avg>zero)
-            {
-                for (int jj=0; jj<ncells_v_horz; ++jj) {
-                    if (v_cflag(i,j-jj-1,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-            else if (rho_v_avg<zero)
-            {
-                for (int jj=0; jj<ncells_v_horz; ++jj) {
-                    if (v_cflag(i,j+jj,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-
-            // Interpolate v using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int jj = 0; jj < ncells_v_horz && !v_cflag(i,j-jj-1,k).isCovered(); ++jj) { ++n_lo; }
+            for (int jj = 0; jj < ncells_v_horz && !v_cflag(i,j+jj  ,k).isCovered(); ++jj) { ++n_hi; }
+            const int jcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_v_horz);
 
             amrex::Real interpy = zero;
             if (jcell==ncells_v_horz) {
                 interp_v_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-            } else {
-                if (jcell<=1) {
-                    interp_v_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-                } else if (jcell==2) {
+            } else if (jcell<=1) {
+                interp_v_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+            } else if (jcell==2) {
+                if (h_is_cen) {
+                    interp_v_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                } else {
                     interp_v_UPW3_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
                 }
             }
@@ -354,36 +308,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_w_avg = myhalf * (rho_w(i,j,k) + rho_w(i,j-1,k));
 
-            int kcell = 0;
-
-            if (rho_w_avg>zero)
-            {
-                for (int kk=0; kk<ncells_v_vert; ++kk) {
-                    if (v_cflag(i,j,k-kk-1).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-            else if (rho_w_avg<zero)
-            {
-                for (int kk=0; kk<ncells_v_vert; ++kk) {
-                    if (v_cflag(i,j,k+kk).isCovered()) {
-                        break;
-                    }
-                    kcell++;
-                }
-            }
-
-            // Interpolate v using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int kk = 0; kk < ncells_v_vert && !v_cflag(i,j,k-kk-1).isCovered(); ++kk) { ++n_lo; }
+            for (int kk = 0; kk < ncells_v_vert && !v_cflag(i,j,k+kk  ).isCovered(); ++kk) { ++n_hi; }
+            const int kcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_V>(
+                n_lo, n_hi, rho_w_avg, upw_frac_v, ncells_v_vert);
 
             amrex::Real interpz = zero;
             if (kcell==ncells_v_vert) {
                 interp_v_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-            } else {
-                if (kcell<=1) {
-                    interp_v_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-                } else if (kcell==2) {
+            } else if (kcell<=1) {
+                interp_v_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+            } else if (kcell==2) {
+                if (v_is_cen) {
+                    interp_v_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                } else {
                     interp_v_UPW3_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                 }
             }
@@ -409,36 +348,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_u_avg = myhalf * (rho_u(i,j,k) + rho_u(i,j,k-1)) * mf_uy_inv(i,j,0);
 
-            int icell = 0;
-
-            if (rho_u_avg>zero)
-            {
-                for (int ii=0; ii<ncells_w_horz; ++ii) {
-                    if (w_cflag(i-ii-1,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-            else if (rho_u_avg<zero)
-            {
-                for (int ii=0; ii<ncells_w_horz; ++ii) {
-                    if (w_cflag(i+ii,j,k).isCovered()) {
-                        break;
-                    }
-                    icell++;
-                }
-            }
-
-            // Interpolate w using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int ii = 0; ii < ncells_w_horz && !w_cflag(i-ii-1,j,k).isCovered(); ++ii) { ++n_lo; }
+            for (int ii = 0; ii < ncells_w_horz && !w_cflag(i+ii  ,j,k).isCovered(); ++ii) { ++n_hi; }
+            const int icell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_w_horz);
 
             amrex::Real interpx = zero;
             if (icell==ncells_w_horz) {
                 interp_w_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-            } else {
-                if (icell<=1) {
-                    interp_w_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
-                } else if (icell==2) {
+            } else if (icell<=1) {
+                interp_w_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+            } else if (icell==2) {
+                if (h_is_cen) {
+                    interp_w_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                } else {
                     interp_w_UPW3_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
                 }
             }
@@ -458,36 +382,21 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
 
             amrex::Real rho_v_avg = myhalf * (rho_v(i,j,k) + rho_v(i,j,k-1)) * mf_vx_inv(i,j,0);
 
-            int jcell = 0;
-
-            if (rho_v_avg>zero)
-            {
-                for (int jj=0; jj<ncells_w_horz; ++jj) {
-                    if (w_cflag(i,j-jj-1,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-            else if (rho_v_avg<zero)
-            {
-                for (int jj=0; jj<ncells_w_horz; ++jj) {
-                    if (w_cflag(i,j+jj,k).isCovered()) {
-                        break;
-                    }
-                    jcell++;
-                }
-            }
-
-            // Interpolate w using the highest-order scheme
+            int n_lo = 0, n_hi = 0;
+            for (int jj = 0; jj < ncells_w_horz && !w_cflag(i,j-jj-1,k).isCovered(); ++jj) { ++n_lo; }
+            for (int jj = 0; jj < ncells_w_horz && !w_cflag(i,j+jj  ,k).isCovered(); ++jj) { ++n_hi; }
+            const int jcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_H>(
+                n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_w_horz);
 
             amrex::Real interpy = zero;
             if (jcell==ncells_w_horz) {
                 interp_w_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-            } else {
-                if (jcell<=1) {
-                    interp_w_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
-                } else if (jcell==2) {
+            } else if (jcell<=1) {
+                interp_w_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+            } else if (jcell==2) {
+                if (h_is_cen) {
+                    interp_w_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                } else {
                     interp_w_UPW3_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
                 }
             }
@@ -512,30 +421,11 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
             } else {
                 amrex::Real rho_w_avg = myhalf * (rho_w(i,j,k) + rho_w(i,j,k-1));
 
-                int kcell = 0;
-
-                if (rho_w_avg>zero)
-                {
-                    for (int kk=0; kk<ncells_w_vert; ++kk) {
-                        if (w_cflag(i,j,k-kk-1).isCovered()) {
-                            break;
-                        }
-                        kcell++;
-                    }
-                }
-                else if (rho_w_avg<zero)
-                {
-                    for (int kk=0; kk<ncells_w_vert; ++kk) {
-                        if (w_cflag(i,j,k+kk).isCovered()) {
-                            break;
-                        }
-                        kcell++;
-                    }
-                }
-
-                // Adjust available cell numbers near the top and bottom boundaries.
-                // As in the non-EB operator, the second face from the wall uses
-                // 4th-order centered when the wall, not the EB, limits the stencil.
+                int n_lo = 0, n_hi = 0;
+                for (int kk = 0; kk < ncells_w_vert && !w_cflag(i,j,k-kk-1).isCovered(); ++kk) { ++n_lo; }
+                for (int kk = 0; kk < ncells_w_vert && !w_cflag(i,j,k+kk  ).isCovered(); ++kk) { ++n_hi; }
+                int kcell = erf_eb_mom_adv_detail::avail_stencil_cells<InterpType_V>(
+                    n_lo, n_hi, rho_w_avg, upw_frac_v, ncells_w_vert);
 
                 bool wall_cen4 = false;
                 if (k == hi_z_face || k == lo_z_face+1) {
@@ -545,17 +435,17 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                     kcell=std::min(kcell,2);
                 }
 
-                // Interpolate w using the highest-order scheme
-
                 amrex::Real interpz = zero;
                 if (kcell==ncells_w_vert) {
                     interp_w_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                 } else if (wall_cen4) {
                     interp_w_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-                } else {
-                    if (kcell<=1) {
-                        interp_w_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
-                    } else if (kcell==2) {
+                } else if (kcell<=1) {
+                    interp_w_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                } else if (kcell==2) {
+                    if (v_is_cen) {
+                        interp_w_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                    } else {
                         interp_w_UPW3_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                     }
                 }

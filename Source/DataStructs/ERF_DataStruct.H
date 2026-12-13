@@ -3585,7 +3585,7 @@ struct SolverChoice {
 
     /**
      * @brief Whether the dycore treats z as periodic on a level, with no walls at the bottom
-     *        and top faces.  Only an anelastic run on a flat mesh without EB or immersed
+     *        and top faces.  Only an anelastic run on a flat or EB mesh without immersed
      *        buildings does; any other run that is periodic in z keeps its walls there.
      * @param z_is_periodic Whether the level's geometry is periodic in z.
      * @param lev The level.
@@ -3593,7 +3593,7 @@ struct SolverChoice {
     bool dycore_periodic_z (bool z_is_periodic, int lev) const noexcept
     {
         return z_is_periodic &&
-               terrain_type == TerrainType::None &&
+               (terrain_type == TerrainType::None || terrain_type == TerrainType::EB) &&
                buildings_type == BuildingsType::None &&
                compressibility_type[lev] == CompressibilityType::Anelastic;
     }

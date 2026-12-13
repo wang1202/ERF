@@ -687,7 +687,7 @@ ERF::build_fitted_building_eb (int lev)
                     const Real z1 = z(i,j,k+1);
                     if (target >= z0 && target <= z1) {
                         const Real f = (z1 > z0) ?
-                            amrex::Clamp((target-z0)/(z1-z0),zero,one) : zero;
+                            amrex::Clamp((target-z0)/(z1-z0), Real(0), Real(1)) : Real(0);
                         roof(i,j,dom_klo) =
                             comp_lo + (Real(k-dom_klo)+f)*comp_dz;
                         break;
