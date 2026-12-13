@@ -1077,9 +1077,24 @@ void ERF::project_momenta (int lev, double l_time, double l_dt_d, Vector<MultiFa
 
             sum /= (vol * dx[0] * dx[1] * dx[2]);
 
-            for (MFIter mfi(rhs_sub[0]); mfi.isValid(); ++mfi)
-            {
-                rhs_sub[0][mfi.index()].template minus<RunOn::Device>(sum);
+            if (solverChoice.terrain_type == TerrainType::EB) {
+                for (MFIter mfi(rhs_sub[0]); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.validbox();
+                    const Array4<Real>& r_arr = rhs_sub[0].array(mfi);
+                    const Array4<const Real>& dJ_arr = dJ_sub.const_array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        if (dJ_arr(i,j,k) > zero) {
+                            r_arr(i,j,k) -= sum;
+                        } else {
+                            r_arr(i,j,k) = zero;
+                        }
+                    });
+                }
+            } else {
+                for (MFIter mfi(rhs_sub[0]); mfi.isValid(); ++mfi)
+                {
+                    rhs_sub[0][mfi.index()].template minus<RunOn::Device>(sum);
+                }
             }
             if (mg_verbose > 0) {
                 amrex::Print() << " Subtracting " << sum << " from rhs in subdomain " << ireg << std::endl;

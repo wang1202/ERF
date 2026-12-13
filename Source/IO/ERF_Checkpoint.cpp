@@ -2048,6 +2048,25 @@ ERF::ReadCheckpointFile ()
         vars_new[lev][Vars::zvel].ParallelCopy(zvel,0,0,1,IntVect(0),IntVect(0));
         vars_new[lev][Vars::zvel].setBndry(bogus_large_value);
 
+        if (solverChoice.terrain_type == TerrainType::EB) {
+            const MultiFab& volfrac = EBFactory(lev).getVolFrac();
+            for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+                MultiFab& vel_mf = vars_new[lev][Vars::xvel + dir];
+                const IntVect offset = IntVect::TheDimensionVector(dir);
+                const int di = offset[0], dj = offset[1], dk = offset[2];
+                for (MFIter mfi(vel_mf); mfi.isValid(); ++mfi) {
+                    const Box& bx = mfi.fabbox();
+                    const auto vf = volfrac.const_array(mfi);
+                    const auto vnew = vel_mf.array(mfi);
+                    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        if (vf(i,j,k) == zero && vf(i-di,j-dj,k-dk) == zero) {
+                            vnew(i,j,k) = zero;
+                        }
+                    });
+                }
+            }
+        }
+
         if (solverChoice.compressibility_type[lev] != CompressibilityType::FullyCompressible) {
             MultiFab ppinc(ba_chkfile[lev],dm_chkfile[lev],1,0);
             VisMF::Read(ppinc, MultiFabFileFullPrefix(lev, restart_chkfile, "Level_", "PP_Inc"));
@@ -2235,8 +2254,8 @@ ERF::ReadCheckpointFile ()
             }
 #endif
         } else {
-            // z_phys_nd keeps the heights init_stuff gave it, but z_sfc_nd is made from it only here
-            update_zsfc_nd(lev);
+            // Restore detJ_cc = volfrac for ConstantDz + EB as well as z_sfc_nd
+            update_terrain_arrays(lev);
 
             // As above, for a nested base state on a flat ConstantDz mesh
             if (nested_base_state(lev)) {

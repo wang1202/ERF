@@ -373,6 +373,11 @@ void ERF::MakeNewLevelFromScratch (int lev, Real time, const BoxArray& ba_in,
             init_only(lev, time);
         }
     } else {
+        if (SolverChoice::mesh_type == MeshType::ConstantDz &&
+            SolverChoice::terrain_type == TerrainType::EB &&
+            eb[lev] && eb[lev]->get_const_factory()) {
+            update_terrain_arrays(lev);
+        }
         // If restarting from an input-sounding run, load the sounding again. It is
         // needed for nudging, and InitData_post also takes the surface temperature
         // and moisture of the surface layer from its reference values; without this
