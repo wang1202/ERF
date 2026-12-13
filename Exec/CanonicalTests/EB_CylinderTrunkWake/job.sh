@@ -67,11 +67,84 @@ echo "Running in: ${RUN_DIR}"
 echo "Executable: ${RUN_DIR}/erf_exec"
 echo "Nodes: ${SLURM_JOB_NUM_NODES}, MPI ranks: ${SLURM_NTASKS}"
 
-# Auto-detect latest checkpoint if resuming an unfinished run
+# Automatically resume from latest complete checkpoint (version-sorted for >99,999 steps)
 RESTART_ARG=""
-LATEST_CHK=$(ls -1d chk[0-9]* 2>/dev/null | sort | tail -n 1 || true)
+LATEST_CHK=""
+for d in $(ls -1d chk[0-9]* 2>/dev/null | sort -V || true); do
+    if [[ "${d}" =~ ^chk[0-9]+$ && -s "${d}/Header" && -s "${d}/job_info" && -s "${d}/Level_2/BaseState_H" ]]; then
+        LATEST_CHK="${d}"
+    fi
+done
 if [[ -n "${LATEST_CHK}" ]]; then
-    echo "Found existing checkpoint ${LATEST_CHK} -- resuming automatically!"
+    echo "Found existing complete checkpoint ${LATEST_CHK} -- checking restart time and trimming probe logs..."
+    rc=0
+    python3 - "${LATEST_CHK}/Header" inputs << 'PYEOF' || rc=$?
+import glob, math, os, re, sys
+
+hdr_path, inp_path = sys.argv[1], sys.argv[2]
+with open(hdr_path, "r") as f:
+    hlines = [l.strip() for l in f if l.strip()]
+dt0 = float(hlines[7].split()[0])
+t0  = float(hlines[8].split()[0])
+
+stop_time = 135.0
+sample_per = 0.01
+with open(inp_path, "r") as f:
+    for line in f:
+        s = line.split("#", 1)[0].strip()
+        m_stop = re.match(r"^stop_time\s*=\s*([0-9.eE+-]+)", s)
+        if m_stop:
+            stop_time = float(m_stop.group(1))
+        m_sper = re.match(r"^erf\.sample_point_per\s*=\s*([0-9.eE+-]+)", s)
+        if m_sper:
+            sample_per = float(m_sper.group(1))
+
+if t0 >= stop_time - 1.0e-5:
+    print(f"Checkpoint time t={t0:.6f} s already reached stop_time={stop_time:.6f} s; skipping run.")
+    sys.exit(42)
+
+# Match ERF::is_it_time_for_action: if InitData() on restart will re-emit t0, drop >= t0; else drop > t0
+re_emits_t0 = (t0 > 0.0) and (math.floor(t0 / sample_per) != math.floor((t0 - dt0) / sample_per))
+cutoff = (t0 - 1.0e-9) if re_emits_t0 else (t0 + 1.0e-9)
+
+trimmed_files = 0
+dropped_rows = 0
+for pfile in sorted(glob.glob("probe_*.log")):
+    with open(pfile, "r") as pf:
+        lines = pf.readlines()
+    kept = []
+    dropped = 0
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            kept.append(line)
+            continue
+        try:
+            tval = float(s.split()[0])
+        except ValueError:
+            kept.append(line)
+            continue
+        if tval <= cutoff:
+            kept.append(line)
+        else:
+            dropped += 1
+    if dropped > 0:
+        tmp = pfile + ".tmp"
+        with open(tmp, "w") as pf:
+            pf.writelines(kept)
+        os.replace(tmp, pfile)
+        trimmed_files += 1
+        dropped_rows += dropped
+
+print(f"Resuming at t={t0:.6f} s (dt0={dt0:.6e} s, re_emits_t0={re_emits_t0}): trimmed {dropped_rows} post-checkpoint rows across {trimmed_files} probe logs.")
+PYEOF
+    if [[ "${rc}" -eq 42 ]]; then
+        echo "Simulation already complete at ${LATEST_CHK} -- running spectral analysis and exiting cleanly."
+        python3 analyze_trunk_wake_spectra.py --run-dir . || true
+        exit 0
+    elif [[ "${rc}" -ne 0 ]]; then
+        exit "${rc}"
+    fi
     RESTART_ARG="amr.restart=${LATEST_CHK}"
 fi
 

@@ -31,6 +31,11 @@ def load_probe(path):
                 cols = line.lstrip("#").strip().split()
                 break
     data = np.loadtxt(path, comments="#")
+    if data.ndim == 1:
+        data = data[None, :]
+    # Deduplicate and enforce strictly increasing timestamps across restarts
+    _, rev_idx = np.unique(data[::-1, 0], return_index=True)
+    data = data[(len(data) - 1) - rev_idx]
     if cols is None:
         cols = ["time", "volfrac", "x_velocity", "y_velocity", "z_velocity", "theta", "scalar", "qv"]
     return cols, data
