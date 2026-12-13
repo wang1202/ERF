@@ -17,9 +17,9 @@ import matplotlib.pyplot as plt
 
 
 PHASES = [
-    ("Phase 1: Both OFF (Night Baseline)", 25.0, 59.5),
-    ("Phase 2: Heat ON, qv OFF (Sunlit Bark)", 65.0, 97.0),
-    ("Phase 3: Heat OFF, qv ON (Reversibility)", 102.5, 134.5),
+    ("Phase 1: Both OFF (Night Baseline)", 16.0, 43.5),
+    ("Phase 2: Heat ON, qv OFF (Sunlit Bark)", 48.0, 71.5),
+    ("Phase 3: Heat OFF, qv ON (Reversibility)", 76.0, 99.5),
 ]
 
 

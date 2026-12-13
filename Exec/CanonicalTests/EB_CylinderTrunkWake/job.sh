@@ -2,7 +2,7 @@
 #SBATCH --account=YOUR_NERSC_ACCOUNT_g
 #SBATCH --qos=regular
 #SBATCH --constraint=gpu
-#SBATCH --nodes=8
+#SBATCH --nodes=16
 #SBATCH --ntasks-per-node=4
 #SBATCH --gpus-per-node=4
 #SBATCH --cpus-per-task=32
@@ -13,11 +13,11 @@
 #SBATCH --error=erf_trunk_wake_%j.err
 
 # ==============================================================================
-# NERSC Perlmutter GPU Slurm Script — ERF Cylinder Trunk-Wake Spectral Proof
+# NERSC Perlmutter GPU Slurm Script — ERF Cylinder Trunk-Wake Single-Level DNS
 #
 # Before submitting:
 #   1. Replace YOUR_NERSC_ACCOUNT_g above with your Perlmutter GPU project
-#      (e.g., m4106_g or your DOE/ARM allocation ending in _g).
+#      (e.g., m1657_g or your DOE/ARM allocation ending in _g).
 #   2. Build ERF once in ERF/MyBuild on a login node:
 #        mkdir -p MyBuild && cd MyBuild
 #        bash ../Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
@@ -27,6 +27,8 @@
 
 set -euo pipefail
 
+export LMOD_PAGER=none PAGER=cat
+module unload darshan cray-netcdf cray-hdf5 cray-parallel-netcdf cray-netcdf-hdf5parallel cray-hdf5-parallel 2>/dev/null || true
 module load PrgEnv-gnu
 module load gpu
 module load cray-mpich cray-libsci
@@ -41,6 +43,8 @@ SUBMIT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 if [[ -z "${ERF_HOME:-}" ]]; then
     if [[ -x "${SUBMIT_DIR}/MyBuild/Exec/erf_exec" ]]; then
         ERF_HOME="${SUBMIT_DIR}"
+    elif [[ -x "${SUBMIT_DIR}/../Exec/erf_exec" ]]; then
+        ERF_HOME="$(cd "${SUBMIT_DIR}/../.." && pwd)"
     elif [[ -x "${SUBMIT_DIR}/Exec/erf_exec" && -d "${SUBMIT_DIR}/../Exec/CanonicalTests/EB_CylinderTrunkWake" ]]; then
         ERF_HOME="$(cd "${SUBMIT_DIR}/.." && pwd)"
     elif [[ -x "${SUBMIT_DIR}/../../../MyBuild/Exec/erf_exec" ]]; then
@@ -65,14 +69,24 @@ cp -f "${CASE_DIR}/analyze_trunk_wake_spectra.py" "${RUN_DIR}/"
 cd "${RUN_DIR}"
 echo "Running in: ${RUN_DIR}"
 echo "Executable: ${RUN_DIR}/erf_exec"
-echo "Nodes: ${SLURM_JOB_NUM_NODES}, MPI ranks: ${SLURM_NTASKS}"
+echo "Nodes: ${SLURM_JOB_NUM_NODES}, MPI ranks: $(( SLURM_JOB_NUM_NODES * 4 ))"
 
-# Automatically resume from latest complete checkpoint (version-sorted for >99,999 steps)
+# Detect expected finest level from inputs (0 for single-level DNS)
+EXPECTED_MAX_LEV="$(awk -F= '/^[[:space:]]*amr\.max_level[[:space:]]*=/{gsub(/[^0-9]/,"",$2); print $2}' inputs | tail -n 1)"
+EXPECTED_MAX_LEV="${EXPECTED_MAX_LEV:-0}"
+
+# Automatically resume from latest complete, level-compatible checkpoint (version-sorted for >99,999 steps)
 RESTART_ARG=""
 LATEST_CHK=""
 for d in $(ls -1d chk[0-9]* 2>/dev/null | sort -V || true); do
-    if [[ "${d}" =~ ^chk[0-9]+$ && -s "${d}/Header" && -s "${d}/job_info" && -s "${d}/Level_2/BaseState_H" ]]; then
-        LATEST_CHK="${d}"
+    if [[ "${d}" =~ ^chk[0-9]+$ && -s "${d}/Header" && -s "${d}/job_info" && -s "${d}/Level_${EXPECTED_MAX_LEV}/BaseState_H" ]]; then
+        CHK_LEV="$(sed -n '2p' "${d}/Header" | tr -d '[:space:]')"
+        if [[ "${CHK_LEV}" == "${EXPECTED_MAX_LEV}" ]]; then
+            LATEST_CHK="${d}"
+        else
+            echo "ERROR: Found checkpoint ${d} with finest_level=${CHK_LEV}, expected ${EXPECTED_MAX_LEV}. Archive old checkpoints before running."
+            exit 1
+        fi
     fi
 done
 if [[ -n "${LATEST_CHK}" ]]; then
@@ -87,7 +101,7 @@ with open(hdr_path, "r") as f:
 dt0 = float(hlines[7].split()[0])
 t0  = float(hlines[8].split()[0])
 
-stop_time = 135.0
+stop_time = 100.0
 sample_per = 0.01
 with open(inp_path, "r") as f:
     for line in f:
