@@ -1,26 +1,37 @@
 #!/usr/bin/env python3
 """
-Post-process ERF 100-Hz cylinder wake point probes (probe_*.log) across the three
-experimental phases and test whether surface scalar flux flattens the wake-band
-spectral slope from -5/3 (~ -1.67) toward ~ -1.45.
+Post-process ERF 100-Hz canopy & trunk-wake point probes (probe_*.log) across
+Stage A (Unheated Spin-up), Stage B (Heating ON: Line 1 Trunks-Only vs Line 2 Trunks+Floor),
+and Stage C (Heating OFF / Washout).
 
-Usage on Perlmutter or local workstation:
-    python3 analyze_trunk_wake_spectra.py --run-dir . --fmin 0.6 --fmax 6.0
+Usage:
+    # Inspect Stage A spin-up spectra (e.g. t = 12..30 s):
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station wake2D --single-window 12.0 30.0
+
+    # Full 3-stage analysis on Line 1 or Line 2 (t = 0..86 s):
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station wake2D --fmin 0.8 --fmax 8.0
 """
 
 import argparse
 import glob
 import os
+import re
 import numpy as np
 from scipy import signal, stats
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-PHASES = [
-    ("Phase 1: Both OFF (Night Baseline)", 16.0, 43.5),
-    ("Phase 2: Heat ON, qv OFF (Sunlit Bark)", 48.0, 71.5),
-    ("Phase 3: Heat OFF, qv ON (Reversibility)", 76.0, 99.5),
+DEFAULT_PHASES = [
+    ("Stage A: All Surface Fluxes OFF", 12.0, 29.5),
+    ("Stage B: Surface Heating ON",     35.0, 57.5),
+    ("Stage C: Surface Heating OFF",    63.0, 85.5),
 ]
+
+
+def natural_key(path):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", os.path.basename(path))]
 
 
 def load_probe(path):
@@ -33,7 +44,6 @@ def load_probe(path):
     data = np.loadtxt(path, comments="#")
     if data.ndim == 1:
         data = data[None, :]
-    # Deduplicate and enforce strictly increasing timestamps across restarts
     _, rev_idx = np.unique(data[::-1, 0], return_index=True)
     data = data[(len(data) - 1) - rev_idx]
     if cols is None:
@@ -68,50 +78,50 @@ def compute_welch_slope(t, series_list, t_lo, t_hi, f_lo, f_hi):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=".")
-    ap.add_argument("--station", default="wake_x2.5D",
-                    help="Probe station tag, e.g. up_x-2.2D, wake_x1.5D, wake_x2.5D, wake_x3.5D, wake_x4.5D")
-    ap.add_argument("--fmin", type=float, default=0.6, help="Lower wake-band frequency [Hz]")
-    ap.add_argument("--fmax", type=float, default=6.0, help="Upper wake-band frequency [Hz]")
-    ap.add_argument("--out", default="erf_trunk_wake_spectral_proof.png")
+    ap.add_argument("--station", default="wake2D",
+                    help="Probe group tag: wake2D, wake4D, gap, ctop, or outer")
+    ap.add_argument("--fmin", type=float, default=0.8, help="Lower fit frequency [Hz]")
+    ap.add_argument("--fmax", type=float, default=8.0, help="Upper fit frequency [Hz]")
+    ap.add_argument("--single-window", nargs=2, type=float, default=None,
+                    metavar=("T_LO", "T_HI"), help="Analyze a single time window [T_LO, T_HI]")
+    ap.add_argument("--out", default="erf_canopy_spectral_proof.png")
     args = ap.parse_args()
 
-    station_tag = args.station if ("wake_" in args.station or "up_" in args.station or "sh" in args.station) else f"wake_{args.station}"
-    pattern = os.path.join(args.run_dir, f"probe_{station_tag}_z*.log")
-    files = sorted(glob.glob(pattern))
+    pattern = os.path.join(args.run_dir, f"probe_{args.station}_z*.log")
+    files = sorted(glob.glob(pattern), key=natural_key)
     if not files:
         raise FileNotFoundError(f"No probe logs matching {pattern}")
 
     t_ref = None
-    tke_list, th_list, qv_list, sc_list = [], [], [], []
+    u_s, v_s, w_s, th_list, qv_list, sc_list = [], [], [], [], [], []
     for fp in files:
         cols, arr = load_probe(fp)
         idx = {c: i for i, c in enumerate(cols)}
         t_ref = arr[:, idx["time"]]
-        u = arr[:, idx["x_velocity"]]
-        v = arr[:, idx["y_velocity"]]
-        w = arr[:, idx["z_velocity"]]
-        tke_list.append(0.5 * ((u - u.mean())**2 + (v - v.mean())**2 + (w - w.mean())**2))
+        u_s.append(arr[:, idx["x_velocity"]])
+        v_s.append(arr[:, idx["y_velocity"]])
+        w_s.append(arr[:, idx["z_velocity"]])
         th_list.append(arr[:, idx["theta"]])
         qv_list.append(arr[:, idx["qv"]])
         sc_list.append(arr[:, idx["scalar"]])
 
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), sharey=False)
+    phases = [(f"Window [{args.single_window[0]:.1f}, {args.single_window[1]:.1f} s]",
+               args.single_window[0], args.single_window[1])] if args.single_window else DEFAULT_PHASES
+
+    fig, axes = plt.subplots(1, len(phases), figsize=(5.4 * len(phases), 4.8), squeeze=False)
+    axes = axes[0]
     species = [
-        ("u^2+v^2+w^2 (Velocity)", tke_list, "#1f2937"),
+        ("3D TKE (Velocity)", None, "#1f2937"),
         ("theta (Heat)", th_list, "#dc2626"),
         ("qv (Water Vapor)", qv_list, "#2563eb"),
         ("Passive Control (Always OFF)", sc_list, "#059669"),
     ]
 
-    print(f"\n=== Wake Station {args.station} ({len(files)} spanwise probes) | Fit band [{args.fmin}, {args.fmax}] Hz ===")
-    for ax, (phase_title, t0, t1) in zip(axes, PHASES):
+    print(f"\n=== Probe Group {args.station} ({len(files)} probes) | Fit band [{args.fmin}, {args.fmax}] Hz ===")
+    for ax, (phase_title, t0, t1) in zip(axes, phases):
         print(f"\n{phase_title} [{t0:.1f}, {t1:.1f} s]:")
         for label, s_list, color in species:
-            if "Velocity" in label:
-                # Sum component PSDs for true 3D TKE spectrum
-                u_s = [load_probe(fp)[1][:, load_probe(fp)[0].index("x_velocity")] for fp in files]
-                v_s = [load_probe(fp)[1][:, load_probe(fp)[0].index("y_velocity")] for fp in files]
-                w_s = [load_probe(fp)[1][:, load_probe(fp)[0].index("z_velocity")] for fp in files]
+            if s_list is None:
                 f, pu, _, _ = compute_welch_slope(t_ref, u_s, t0, t1, args.fmin, args.fmax)
                 _, pv, _, _ = compute_welch_slope(t_ref, v_s, t0, t1, args.fmin, args.fmax)
                 _, pw, _, _ = compute_welch_slope(t_ref, w_s, t0, t1, args.fmin, args.fmax)
@@ -126,14 +136,14 @@ def main():
                 if f is None:
                     continue
             norm_idx = np.argmin(np.abs(f - args.fmin))
-            ax.loglog(f, psd / psd[norm_idx], lw=1.8, color=color,
-                      label=f"{label}: slope = {slope:.2f} +/- {se:.2f}")
+            ax.loglog(f[1:], psd[1:] / psd[norm_idx], lw=1.8, color=color,
+                      label=f"{label}: {slope:.2f} +/- {se:.2f}")
             print(f"  {label:30s}: slope = {slope:+.3f} +/- {se:.3f}")
 
         f_ref = np.linspace(args.fmin, args.fmax, 50)
         ax.loglog(f_ref, (f_ref / args.fmin) ** (-5.0 / 3.0), "k--", lw=1.4, label="-5/3 (-1.67) Ref")
         ax.axvspan(args.fmin, args.fmax, color="#fef3c7", alpha=0.35)
-        ax.set_xlim(0.2, 30.0)
+        ax.set_xlim(0.2, 35.0)
         ax.set_xlabel("Frequency [Hz]")
         ax.set_title(phase_title, fontsize=10.5, fontweight="bold")
         ax.grid(True, which="both", alpha=0.25)

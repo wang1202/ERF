@@ -1,0 +1,160 @@
+# ==============================================================================
+# ERF Input Deck — Line 2 (Trunks + Floor Heated): Sparse 6-Trunk Open-Channel DNS
+# ==============================================================================
+# Restarts from Stage A checkpoint at t = 30.0 s and runs through Stages B & C:
+#   - Stage B [30.0, 58.0 s]: Heating ON at equal flux per unit area (0.060 K m/s)
+#                             on BOTH the 6 trunks (eb_th_flux = 0.060) AND the
+#                             open lower surface (zlo_th_flux = 0.060)
+#   - Stage C [58.0, 86.0 s]: Heating OFF on all surfaces (washout / relaxation)
+# ==============================================================================
+
+erf.prob_name = "EB Cylinder Wake"
+
+stop_time = 86.0
+max_step  = 10000000
+
+amrex.fpe_trap_invalid = 1
+amrex.the_arena_is_managed = 0
+fabarray.mfiter_tile_size = 1024 1024 1024
+
+geometry.prob_lo     = -0.336  -0.288   0.000
+geometry.prob_hi     =  0.816   0.288   0.480
+amr.n_cell           =  768     384     320
+
+geometry.is_periodic = 1 1 0
+zlo.type             = "NoSlipWall"
+zhi.type             = "SlipWall"
+
+amr.max_level        = 0
+amr.blocking_factor  = 32
+amr.max_grid_size    = 64
+
+erf.cfl            = 0.50
+
+erf.v              = 0
+amr.v              = 0
+erf.sum_interval   = 200
+
+erf.check_file     = chk
+erf.check_per      = 5.0
+
+erf.plot_file_1    = plt
+erf.plot_per_1     = 20.0
+erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta scalar qv volfrac
+
+erf.terrain_type     = "EB"
+erf.write_eb_surface = false
+erf.eb_boundary_type = "NoSlipWall"
+
+eb2.geometry                  = "cylinder"
+eb2.cylinder_radius           = 0.025
+eb2.cylinder_height           = 0.2805
+eb2.cylinder_direction        = 2
+eb2.cylinder_has_fluid_inside = 0
+eb2.small_volfrac             = 1.0e-4
+eb2.cylinder_centers          = \
+    -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
+     0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
+
+erf.compressibility_type      = Anelastic
+erf.moisture_model            = "MoistNoCondensation"
+erf.use_gravity               = false
+erf.use_coriolis              = false
+erf.abl_driver_type           = "None"
+
+erf.dycore_horiz_adv_type     = "Blended_3rd4th"
+erf.dycore_vert_adv_type      = "Blended_3rd4th"
+erf.dycore_horiz_upw_frac     = 0.20
+erf.dycore_vert_upw_frac      = 0.20
+
+erf.dryscal_horiz_adv_type    = "Blended_3rd4th"
+erf.dryscal_vert_adv_type     = "Blended_3rd4th"
+erf.dryscal_horiz_upw_frac    = 0.20
+erf.dryscal_vert_upw_frac     = 0.20
+
+erf.moistscal_horiz_adv_type  = "Blended_3rd4th"
+erf.moistscal_vert_adv_type   = "Blended_3rd4th"
+erf.moistscal_horiz_upw_frac  = 0.20
+erf.moistscal_vert_upw_frac   = 0.20
+
+erf.les_type                  = "None"
+erf.pbl_type                  = "None"
+erf.molec_diff_type           = "Constant"
+erf.rho0_trans                = 1.0
+erf.dynamic_viscosity         = 1.500e-5
+erf.alpha_T                   = 2.113e-5
+erf.alpha_C                   = 2.419e-5
+
+erf.mg_v                      = 0
+
+erf.eb_drive_mean_vel         = true
+erf.eb_u_target               = 0.360
+erf.eb_v_target               = 0.000
+erf.eb_vel_tau                = 2.00
+erf.eb_shear_u_amp            = 0.0
+erf.eb_shear_v_amp            = 0.0
+
+erf.bg_dtheta_dz              = 0.20
+erf.bg_dqv_dz                 = 2.0e-4
+erf.bg_dscal_dz               = 0.20
+erf.bg_source_z_min           = 0.30
+erf.bg_source_z_taper         = 0.08
+
+# Line 2: Heating ON on BOTH TRUNKS AND LOWER SURFACE in Stage B [30.0, 58.0 s], OFF in Stage C [58.0, 86.0 s]
+erf.eb_zero_net_scalar_flux   = true
+erf.eb_flux_ramp_time         = 2.0
+
+erf.eb_th_flux                = 0.060
+erf.eb_th_flux_t_on           = 30.0
+erf.eb_th_flux_t_off          = 58.0
+
+erf.zlo_th_flux               = 0.060
+erf.zlo_th_flux_t_on          = 30.0
+erf.zlo_th_flux_t_off         = 58.0
+
+erf.eb_qv_flux                = 0.0
+erf.zlo_qv_flux               = 0.0
+erf.eb_scal_flux              = 0.0
+erf.zlo_scal_flux             = 0.0
+
+erf.init_type                 = "uniform"
+erf.project_initial_velocity  = 1
+
+prob.rho_0                    = 1.0
+prob.T_0                      = 300.0
+prob.qv_0                     = 0.010
+prob.scalar_0                 = 1.0
+prob.use_log_law              = true
+prob.z0_rough                 = 0.004
+prob.canopy_height            = 0.140
+prob.canopy_atten             = 0.35
+prob.U_0                      = 0.360
+prob.V_0                      = 0.000
+prob.W_0                      = 0.000
+prob.pert_amp                 = 0.065
+prob.wavy_random_scalars      = true
+prob.theta_pert_amp           = 0.050
+prob.qv_pert_amp              = 5.0e-5
+prob.scal_pert_amp            = 0.050
+
+erf.sample_point_per       = 0.01
+erf.sample_point_precision = 12
+erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
+
+erf.sample_point_real = \
+    -0.120 -0.195  0.055    0.065  0.145  0.055    0.265 -0.025  0.055    0.460  0.225  0.055    0.645 -0.115  0.055    0.790  0.065  0.055 \
+    -0.120 -0.195  0.095    0.065  0.145  0.095    0.265 -0.025  0.095    0.460  0.225  0.095    0.645 -0.115  0.095    0.790  0.065  0.095 \
+    -0.020 -0.195  0.070    0.165  0.145  0.070    0.365 -0.025  0.070    0.560  0.225  0.070    0.745 -0.115  0.070   -0.262  0.065  0.070 \
+    -0.250 -0.060  0.035   -0.060  0.020  0.035    0.120 -0.220  0.035    0.310  0.095  0.035    0.500 -0.240  0.035    0.680 -0.220  0.035 \
+    -0.250 -0.060  0.070   -0.060  0.020  0.070    0.120 -0.220  0.070    0.310  0.095  0.070    0.500 -0.240  0.070    0.680 -0.220  0.070 \
+    -0.120 -0.195  0.155    0.065  0.145  0.155    0.265 -0.025  0.155    0.460  0.225  0.155    0.645 -0.115  0.155    0.790  0.065  0.155   -0.060  0.020  0.155    0.310  0.095  0.155    0.680 -0.220  0.155 \
+    -0.120 -0.195  0.230    0.065  0.145  0.230    0.265 -0.025  0.230    0.460  0.225  0.230    0.645 -0.115  0.230    0.790  0.065  0.230   -0.060  0.020  0.230    0.310  0.095  0.230    0.680 -0.220  0.230
+
+erf.sample_point_log = \
+    probe_wake2D_z1.log   probe_wake2D_z2.log   probe_wake2D_z3.log   probe_wake2D_z4.log   probe_wake2D_z5.log   probe_wake2D_z6.log \
+    probe_wake2D_z7.log   probe_wake2D_z8.log   probe_wake2D_z9.log   probe_wake2D_z10.log  probe_wake2D_z11.log  probe_wake2D_z12.log \
+    probe_wake4D_z1.log   probe_wake4D_z2.log   probe_wake4D_z3.log   probe_wake4D_z4.log   probe_wake4D_z5.log   probe_wake4D_z6.log \
+    probe_gap_z1.log      probe_gap_z2.log      probe_gap_z3.log      probe_gap_z4.log      probe_gap_z5.log      probe_gap_z6.log \
+    probe_gap_z7.log      probe_gap_z8.log      probe_gap_z9.log      probe_gap_z10.log     probe_gap_z11.log     probe_gap_z12.log \
+    probe_ctop_z1.log     probe_ctop_z2.log     probe_ctop_z3.log     probe_ctop_z4.log     probe_ctop_z5.log     probe_ctop_z6.log     probe_ctop_z7.log     probe_ctop_z8.log     probe_ctop_z9.log \
+    probe_outer_z1.log    probe_outer_z2.log    probe_outer_z3.log    probe_outer_z4.log    probe_outer_z5.log    probe_outer_z6.log    probe_outer_z7.log    probe_outer_z8.log    probe_outer_z9.log

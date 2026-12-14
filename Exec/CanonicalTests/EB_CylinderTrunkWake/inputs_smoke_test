@@ -1,5 +1,5 @@
 # ==============================================================================
-# Fast Verification / Smoke-Test Input Deck (Single-Level Periodic Shear + EB)
+# Fast Verification / Smoke-Test Input Deck (6-Trunk Open-Channel Canopy DNS)
 # ==============================================================================
 
 erf.prob_name = "EB Cylinder Wake"
@@ -13,7 +13,9 @@ geometry.prob_lo     = -0.336  -0.288   0.000
 geometry.prob_hi     =  0.816   0.288   0.480
 amr.n_cell           =   96      48      40
 
-geometry.is_periodic = 1 1 1
+geometry.is_periodic = 1 1 0
+zlo.type             = "NoSlipWall"
+zhi.type             = "SlipWall"
 
 erf.v              = 1
 amr.v              = 1
@@ -30,18 +32,20 @@ erf.write_eb_surface = false
 erf.eb_boundary_type = "NoSlipWall"
 
 eb2.geometry                  = "cylinder"
-eb2.cylinder_radius           = 0.05
-eb2.cylinder_height           = -1.0
+eb2.cylinder_radius           = 0.025
+eb2.cylinder_height           = 0.2805
 eb2.cylinder_direction        = 2
-eb2.cylinder_center           = 0.0  0.0  0.24
 eb2.cylinder_has_fluid_inside = 0
 eb2.small_volfrac             = 1.0e-4
+eb2.cylinder_centers          = \
+    -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
+     0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
 
-erf.compressibility_type     = Anelastic
-erf.moisture_model           = "MoistNoCondensation"
-erf.use_gravity              = false
-erf.use_coriolis             = false
-erf.abl_driver_type          = "None"
+erf.compressibility_type      = Anelastic
+erf.moisture_model            = "MoistNoCondensation"
+erf.use_gravity               = false
+erf.use_coriolis              = false
+erf.abl_driver_type           = "None"
 
 erf.dycore_horiz_adv_type     = "Blended_3rd4th"
 erf.dycore_vert_adv_type      = "Blended_3rd4th"
@@ -56,55 +60,66 @@ erf.moistscal_vert_adv_type   = "Blended_3rd4th"
 erf.moistscal_horiz_upw_frac  = 0.20
 erf.moistscal_vert_upw_frac   = 0.20
 
-erf.les_type                 = "None"
-erf.pbl_type                 = "None"
-erf.molec_diff_type          = "Constant"
-erf.rho0_trans               = 1.0
-erf.dynamic_viscosity        = 1.500e-5
-erf.alpha_T                  = 2.113e-5
-erf.alpha_C                  = 2.419e-5
-erf.mg_v                     = 0
+erf.les_type                  = "None"
+erf.pbl_type                  = "None"
+erf.molec_diff_type           = "Constant"
+erf.rho0_trans                = 1.0
+erf.dynamic_viscosity         = 1.500e-5
+erf.alpha_T                   = 2.113e-5
+erf.alpha_C                   = 2.419e-5
+erf.mg_v                      = 0
 
-erf.eb_drive_mean_vel       = true
-erf.eb_u_target             = 0.35605
-erf.eb_v_target             = 0.05321
-erf.eb_vel_tau              = 0.50
-erf.eb_shear_u_amp          = 0.15824
-erf.eb_shear_v_amp          = 0.02365
-erf.eb_shear_mode           = 1
-erf.eb_shear_tau            = 0.50
+erf.eb_drive_mean_vel         = true
+erf.eb_u_target               = 0.360
+erf.eb_v_target               = 0.000
+erf.eb_vel_tau                = 2.00
+erf.eb_shear_u_amp            = 0.0
+erf.eb_shear_v_amp            = 0.0
 
-erf.bg_dtheta_dz            = 0.20
-erf.bg_dqv_dz               = 2.0e-4
-erf.bg_dscal_dz             = 0.20
+erf.bg_dtheta_dz              = 0.20
+erf.bg_dqv_dz                 = 2.0e-4
+erf.bg_dscal_dz               = 0.20
+erf.bg_source_z_min           = 0.30
+erf.bg_source_z_taper         = 0.08
 
-erf.eb_zero_net_scalar_flux = true
-erf.eb_flux_ramp_time       = 0.005
+erf.eb_zero_net_scalar_flux   = true
+erf.eb_flux_ramp_time         = 0.005
 
-erf.eb_th_flux              = 0.060
-erf.eb_th_flux_t_on         = 0.00
-erf.eb_th_flux_t_off        = 0.01
+erf.eb_th_flux                = 0.060
+erf.eb_th_flux_t_on           = 0.00
+erf.eb_th_flux_t_off          = 0.01
 
-erf.eb_qv_flux              = 6.0e-5
-erf.eb_qv_flux_t_on         = 0.01
-erf.eb_qv_flux_t_off        = 0.02
+erf.zlo_th_flux               = 0.060
+erf.zlo_th_flux_t_on          = 0.01
+erf.zlo_th_flux_t_off         = 0.02
 
-erf.eb_scal_flux            = 0.0
+erf.eb_qv_flux                = 0.0
+erf.zlo_qv_flux               = 0.0
+erf.eb_scal_flux              = 0.0
+erf.zlo_scal_flux             = 0.0
 
-erf.init_type                = "uniform"
-erf.project_initial_velocity = 1
+erf.init_type                 = "uniform"
+erf.project_initial_velocity  = 1
 
-prob.rho_0    = 1.0
-prob.T_0      = 300.0
-prob.qv_0     = 0.010
-prob.scalar_0 = 1.0
-prob.U_0      = 0.35605
-prob.V_0      = 0.05321
-prob.W_0      = 0.0
-prob.pert_amp = 0.035
+prob.rho_0                    = 1.0
+prob.T_0                      = 300.0
+prob.qv_0                     = 0.010
+prob.scalar_0                 = 1.0
+prob.use_log_law              = true
+prob.z0_rough                 = 0.004
+prob.canopy_height            = 0.140
+prob.canopy_atten             = 0.35
+prob.U_0                      = 0.360
+prob.V_0                      = 0.000
+prob.W_0                      = 0.000
+prob.pert_amp                 = 0.065
+prob.wavy_random_scalars      = true
+prob.theta_pert_amp           = 0.050
+prob.qv_pert_amp              = 5.0e-5
+prob.scal_pert_amp            = 0.050
 
 erf.sample_point_interval  = 1
 erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
-erf.sample_point_real      = -0.220 -0.180 0.120   0.150 0.022 0.120   0.250 0.037 0.360
-erf.sample_point_log       = smoke_probe_up.log    smoke_probe_w1.log  smoke_probe_w2.log
+erf.sample_point_real      = -0.120 -0.195 0.055   -0.250 -0.060 0.070   -0.120 -0.195 0.230
+erf.sample_point_log       = smoke_probe_wake.log  smoke_probe_gap.log   smoke_probe_outer.log

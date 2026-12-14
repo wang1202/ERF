@@ -1,38 +1,39 @@
-# EB Cylinder Trunk-Wake Spectral Slope Experiment (NERSC Perlmutter)
+# Sparse Multi-Trunk Open-Channel Canopy DNS (NERSC Perlmutter)
 
-This case tests and proves biophysical scalar-wake spectral selectivity around a vertical trunk cylinder (`D = 0.10 m`) in real air (`nu = 1.50e-5 m^2/s`, `Pr = 0.71`, `Sc = 0.62`, `Re_D = 2,400`) inside a single-level uniform DNS triply periodic box (`1.152 m x 0.576 m x 0.480 m` = `11.52 D x 5.76 D x 4.80 D`, `768 x 384 x 320 = 94.37M` isotropic `1.50 mm` cells, `amr.max_level = 0`) using ERF's `Anelastic` + Embedded Boundary (`EB`) solver with low-dissipation `Blended_3rd4th` (`20%` upwinding) advection.
+This case tests biophysical scalar-wake spectral selectivity across a sparse array of **6 surface-mounted vertical trunks** (`d = 5.0 cm`, `h = 14.0 cm`, shedding vortex perturbations at `f_s ~ 1.0 Hz`) in real air (`nu = 1.50e-5 m^2/s`, `Pr = 0.71`, `Sc = 0.62`, bulk wind `U_bulk = 0.36 m/s`) inside a single-level open-channel DNS domain (`1.152 m x 0.576 m x 0.480 m`, `768 x 384 x 320 = 94.37M` uniform `1.50 mm` cells, `amr.max_level = 0`):
 
-Large-scale turbulence (`L_0 ~ 0.24 - 0.48 m >> D`) is continuously driven by a periodic sinusoidal ("Kolmogorov") vertical wind shear `U_target(z) = U_0 + dU_shear * cos(2*pi*z / L_z)` (`|U_0| = 0.36 m/s`, `|dU_shear| = 0.16 m/s`, `L_x = 2.4 * L_z` near peak Kelvin-Helmholtz growth rate), while 48 virtual 100-Hz probes sample both symmetric peak-shear inflection planes (`z = 0.120 m` and `z = 0.360 m`).
+- **Boundaries:** Lateral (`x, y`) Periodic, Bottom (`zlo`) `NoSlipWall`, Top (`zhi`) `SlipWall` (free-slip adiabatic lid).
+- **Forcing:** Spatially uniform horizontal pressure-gradient driving (`U_bulk = 0.36 m/s` along `+x`), plus a weak scalar source restricted strictly to the upper outer layer (`z > 0.30 m`, cosine-tapered over `[0.26, 0.34 m]`, identically `0` below `z = 0.26 m`).
+- **Accelerated Spin-Up Initialization (`t = 0`):** Rough-wall + canopy log-law `U(z)`, 3-D streak/hairpin velocity modes, and Kolmogorov-weighted (`-5/3`) multi-scale wavy perturbations in `theta`, `qv`, and `scalar`.
 
-## Experimental Design (Single 100 s Run)
+## Branched Two-Line Experimental Design
 
-- **0 – 16 s (Spin-up):** Develops 3-D cylinder wake turbulence (including Mode-A & Mode-B structures across the full cylinder height) and a stationary `-5/3` Obukhov-Corrsin scalar cascade driven by weak background vertical gradients (`erf.bg_dtheta_dz`, `erf.bg_dqv_dz`, `erf.bg_dscal_dz`).
-- **16 – 44 s (Phase 1 — Night Baseline):** Both surface heat flux and `qv` flux are `OFF`. Velocity (`TKE`) wake band is flattened by wake vortex shedding while `theta`, `qv`, and `scalar` remain at `-5/3`.
-- **44 – 72 s (Phase 2 — Sunlit Bark):** Surface sensible heat flux (`erf.eb_th_flux`) switches `ON` while `qv` flux stays `OFF`. `theta` wake-band spectrum flattens from `-5/3` toward `~ -1.45`, while `qv` and `scalar` remain at `-5/3`.
-- **72 – 100 s (Phase 3 — Flip / Reversibility):** Surface heat flux switches `OFF` and `qv` flux (`erf.eb_qv_flux`) switches `ON`. `theta` relaxes back to `-5/3` while `qv` flattens!
+1. **Stage A — Shared Spin-Up (`0 – 30 s`, `inputs_stageA_spinup`, `$PSCRATCH/ERF_Canopy_StageA`):**
+   - Zero heat and zero moisture flux on all trunks and lower surface.
+2. **Line 1 — Trunks Only (`30 – 86 s`, `inputs_line1_trunks`, `$PSCRATCH/ERF_Canopy_Line1_Trunks`):**
+   - **Stage B (`30 – 58 s`):** Heating `ON` on the 6 trunks only (`eb_th_flux = 0.060 K m/s`, `zlo_th_flux = 0.0`).
+   - **Stage C (`58 – 86 s`):** Heating `OFF` on all surfaces (washout / reversibility).
+3. **Line 2 — Trunks + Lower Surface (`30 – 86 s`, `inputs_line2_both`, `$PSCRATCH/ERF_Canopy_Line2_Both`):**
+   - **Stage B (`30 – 58 s`):** Equal heating per unit area `ON` on both the 6 trunks (`eb_th_flux = 0.060`) and the open bottom floor (`zlo_th_flux = 0.060`).
+   - **Stage C (`58 – 86 s`):** Heating `OFF` on all surfaces.
 
-## 1. Compile on NERSC Perlmutter
+## Running on NERSC Perlmutter
 
 ```bash
-git clone -b feature/eb-cylinder-trunk-wake https://github.com/wang1202/ERF.git
-cd ERF
-mkdir -p MyBuild && cd MyBuild
-bash ../Exec/CanonicalTests/EB_CylinderTrunkWake/build_perlmutter.sh
+cd MyBuild/EB_CylinderTrunkWake
+
+# 1. Run shared Stage A spin-up first (0 -> 30 s, ~4.5 h on 16 GPU nodes):
+sbatch job_stageA_spinup.sh
+
+# 2. After inspecting Stage A, launch both Stage B/C lines in parallel:
+sbatch job_line1_trunks.sh
+sbatch job_line2_both.sh
 ```
 
-## 2. Submit Batch Job on Perlmutter
+## Spectral Analysis (`48` 100-Hz Probes)
 
-Edit `#SBATCH --account=YOUR_NERSC_ACCOUNT_g` at the top of `Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh`, then submit (either from `MyBuild` or from `ERF`):
-
-```bash
-sbatch ../Exec/CanonicalTests/EB_CylinderTrunkWake/job.sh
-```
-
-The script automatically stages `erf_exec`, `inputs`, and `analyze_trunk_wake_spectra.py` into `$PSCRATCH/ERF_CylinderTrunkWake` and resumes from the latest `chk*` checkpoint if resubmitted.
-
-## 3. Analyze 100-Hz Probe Spectra
+Stations: `wake2D` (`12` near-wake probes), `wake4D` (`6` mid-wake probes), `gap` (`12` inter-trunk open-floor probes), `ctop` (`9` canopy-top shear-layer probes at `z = 15.5 cm`), and `outer` (`9` outer-layer probes at `z = 23.0 cm`):
 
 ```bash
-cd $PSCRATCH/ERF_CylinderTrunkWake
-python3 analyze_trunk_wake_spectra.py --run-dir . --station x2.5D --fmin 0.6 --fmax 6.0
+python3 analyze_trunk_wake_spectra.py --run-dir $PSCRATCH/ERF_Canopy_StageA --station wake2D --single-window 12.0 30.0 --fmin 0.8 --fmax 8.0
 ```

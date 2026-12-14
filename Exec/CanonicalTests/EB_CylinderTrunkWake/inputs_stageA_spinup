@@ -1,0 +1,179 @@
+# ==============================================================================
+# ERF Input Deck — Stage A (Shared Spin-Up): Sparse 6-Trunk Open-Channel DNS
+# ==============================================================================
+# Physical Setup:
+#   - Domain: 1.152 m x 0.576 m x 0.480 m (768 x 384 x 320, dx = 1.50 mm uniform, ZERO AMR)
+#   - Boundaries: Lateral (x, y) Periodic | Bottom (zlo) NoSlipWall | Top (zhi) SlipWall
+#   - PGF Mean Wind: U_bulk = 0.36 m/s along +x (eb_drive_mean_vel, zero artificial shear)
+#   - 6 Sparse Finite Trunks: d = 5.0 cm (R = 0.025 m), h = 14.0 cm (z in [0, 0.140 m])
+#     shedding vortex perturbations at f_s ~ 1.0 Hz (Re_d ~ 970, aspect ratio h/d = 2.8)
+#   - Stage A (0.0 -> 30.0 s):
+#       * Zero heat & zero moisture flux on all trunks and lower surface
+#       * Accelerated spin-up via rough-wall + canopy log-law U(z), 3-D streak/hairpin
+#         velocity perturbations, and Kolmogorov-weighted (-5/3) wavy theta & qv modes
+#       * Weak background scalar source ONLY in upper outer layer (z > 0.30 m, tapered
+#         over [0.26, 0.34 m], strictly 0 below z = 0.26 m)
+# ==============================================================================
+
+erf.prob_name = "EB Cylinder Wake"
+
+stop_time = 30.0
+max_step  = 10000000
+
+amrex.fpe_trap_invalid = 1
+amrex.the_arena_is_managed = 0
+fabarray.mfiter_tile_size = 1024 1024 1024
+
+# -------------------------- OPEN-CHANNEL DNS DOMAIN ---------------------------
+geometry.prob_lo     = -0.336  -0.288   0.000
+geometry.prob_hi     =  0.816   0.288   0.480
+amr.n_cell           =  768     384     320     # dx = dy = dz = 1.50 mm uniform (94.37M cells)
+
+geometry.is_periodic = 1 1 0
+zlo.type             = "NoSlipWall"
+zhi.type             = "SlipWall"
+
+amr.max_level        = 0
+amr.blocking_factor  = 32
+amr.max_grid_size    = 64                       # 12 x 6 x 5 = 360 uniform 64^3 GPU boxes
+
+# -------------------------- TIME STEPPING & I/O -------------------------------
+erf.cfl            = 0.50
+
+erf.v              = 0
+amr.v              = 0
+erf.sum_interval   = 200
+
+erf.check_file     = chk
+erf.check_per      = 5.0      # Checkpoints at 0, 5, 10, 15, 20, 25, 30 s
+
+erf.plot_file_1    = plt
+erf.plot_per_1     = 15.0     # Full 3D snapshots at 0, 15, 30 s
+erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta scalar qv volfrac
+
+# -------------------------- EMBEDDED BOUNDARY (6 SPARSE TRUNKS) ---------------
+# Each cylinder has R = 0.025 m (d = 5.0 cm) and total length 0.280 m centered at z = 0.0,
+# extending from z = -0.140 m through the z = 0 floor to a flat top cap at z = +0.140 m (h = 14 cm).
+erf.terrain_type     = "EB"
+erf.write_eb_surface = false
+erf.eb_boundary_type = "NoSlipWall"
+
+eb2.geometry                  = "cylinder"
+eb2.cylinder_radius           = 0.025
+eb2.cylinder_height           = 0.2805
+eb2.cylinder_direction        = 2
+eb2.cylinder_has_fluid_inside = 0
+eb2.small_volfrac             = 1.0e-4
+eb2.cylinder_centers          = \
+    -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
+     0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
+
+# -------------------------- SOLVER & REAL-AIR DNS TRANSPORT -------------------
+erf.compressibility_type      = Anelastic
+erf.moisture_model            = "MoistNoCondensation"
+erf.use_gravity               = false
+erf.use_coriolis              = false
+erf.abl_driver_type           = "None"
+
+erf.dycore_horiz_adv_type     = "Blended_3rd4th"
+erf.dycore_vert_adv_type      = "Blended_3rd4th"
+erf.dycore_horiz_upw_frac     = 0.20
+erf.dycore_vert_upw_frac      = 0.20
+
+erf.dryscal_horiz_adv_type    = "Blended_3rd4th"
+erf.dryscal_vert_adv_type     = "Blended_3rd4th"
+erf.dryscal_horiz_upw_frac    = 0.20
+erf.dryscal_vert_upw_frac     = 0.20
+
+erf.moistscal_horiz_adv_type  = "Blended_3rd4th"
+erf.moistscal_vert_adv_type   = "Blended_3rd4th"
+erf.moistscal_horiz_upw_frac  = 0.20
+erf.moistscal_vert_upw_frac   = 0.20
+
+erf.les_type                  = "None"
+erf.pbl_type                  = "None"
+erf.molec_diff_type           = "Constant"
+erf.rho0_trans                = 1.0
+erf.dynamic_viscosity         = 1.500e-5       # Real air nu = 1.50e-5 m^2/s
+erf.alpha_T                   = 2.113e-5       # Pr = 0.71
+erf.alpha_C                   = 2.419e-5       # Sc = 0.62
+
+erf.mg_v                      = 0
+
+# -------------------------- PGF WIND DRIVING & OUTER SCALAR SOURCE ------------
+# 1. Spatially uniform horizontal PGF maintaining U_bulk = 0.36 m/s along +x (zero body shear)
+erf.eb_drive_mean_vel         = true
+erf.eb_u_target               = 0.360
+erf.eb_v_target               = 0.000
+erf.eb_vel_tau                = 2.00
+erf.eb_shear_u_amp            = 0.0
+erf.eb_shear_v_amp            = 0.0
+
+# 2. Weak scalar source ONLY in upper outer layer (z > 0.30 m, cosine taper [0.26, 0.34 m];
+#    strictly 0.0 below z = 0.26 m so canopy & trunk wakes have zero artificial -w' source!)
+erf.bg_dtheta_dz              = 0.20
+erf.bg_dqv_dz                 = 2.0e-4
+erf.bg_dscal_dz               = 0.20
+erf.bg_source_z_min           = 0.30
+erf.bg_source_z_taper         = 0.08
+
+# 3. Stage A Spin-Up: ALL trunk & lower-surface fluxes strictly OFF
+erf.eb_zero_net_scalar_flux   = true
+erf.eb_flux_ramp_time         = 2.0
+erf.eb_th_flux                = 0.0
+erf.eb_qv_flux                = 0.0
+erf.eb_scal_flux              = 0.0
+erf.zlo_th_flux               = 0.0
+erf.zlo_qv_flux               = 0.0
+erf.zlo_scal_flux             = 0.0
+
+# -------------------------- LOG-LAW + WAVY SCALAR INITIALIZATION --------------
+erf.init_type                 = "uniform"
+erf.project_initial_velocity  = 1
+
+prob.rho_0                    = 1.0
+prob.T_0                      = 300.0
+prob.qv_0                     = 0.010
+prob.scalar_0                 = 1.0
+
+prob.use_log_law              = true
+prob.z0_rough                 = 0.004
+prob.canopy_height            = 0.140
+prob.canopy_atten             = 0.35
+prob.U_0                      = 0.360
+prob.V_0                      = 0.000
+prob.W_0                      = 0.000
+prob.pert_amp                 = 0.065
+
+prob.wavy_random_scalars      = true
+prob.theta_pert_amp           = 0.050
+prob.qv_pert_amp              = 5.0e-5
+prob.scal_pert_amp            = 0.050
+
+# -------------------------- 48 VIRTUAL 100-Hz CANOPY & WAKE PROBES ------------
+#   - 12 near-wake probes (x_trunk + 2d = +0.10 m) at z = 0.055 m & z = 0.095 m
+#   -  6 mid-wake probes  (x_trunk + 4d = +0.20 m) at z = 0.070 m
+#   - 12 open-floor aisle/gap probes at z = 0.035 m & z = 0.070 m
+#   -  9 canopy-top shear-layer probes at z = 0.155 m (just above h = 0.140 m)
+#   -  9 unforced outer-layer cascade reference probes at z = 0.230 m
+erf.sample_point_per       = 0.01
+erf.sample_point_precision = 12
+erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
+
+erf.sample_point_real = \
+    -0.120 -0.195  0.055    0.065  0.145  0.055    0.265 -0.025  0.055    0.460  0.225  0.055    0.645 -0.115  0.055    0.790  0.065  0.055 \
+    -0.120 -0.195  0.095    0.065  0.145  0.095    0.265 -0.025  0.095    0.460  0.225  0.095    0.645 -0.115  0.095    0.790  0.065  0.095 \
+    -0.020 -0.195  0.070    0.165  0.145  0.070    0.365 -0.025  0.070    0.560  0.225  0.070    0.745 -0.115  0.070   -0.262  0.065  0.070 \
+    -0.250 -0.060  0.035   -0.060  0.020  0.035    0.120 -0.220  0.035    0.310  0.095  0.035    0.500 -0.240  0.035    0.680 -0.220  0.035 \
+    -0.250 -0.060  0.070   -0.060  0.020  0.070    0.120 -0.220  0.070    0.310  0.095  0.070    0.500 -0.240  0.070    0.680 -0.220  0.070 \
+    -0.120 -0.195  0.155    0.065  0.145  0.155    0.265 -0.025  0.155    0.460  0.225  0.155    0.645 -0.115  0.155    0.790  0.065  0.155   -0.060  0.020  0.155    0.310  0.095  0.155    0.680 -0.220  0.155 \
+    -0.120 -0.195  0.230    0.065  0.145  0.230    0.265 -0.025  0.230    0.460  0.225  0.230    0.645 -0.115  0.230    0.790  0.065  0.230   -0.060  0.020  0.230    0.310  0.095  0.230    0.680 -0.220  0.230
+
+erf.sample_point_log = \
+    probe_wake2D_z1.log   probe_wake2D_z2.log   probe_wake2D_z3.log   probe_wake2D_z4.log   probe_wake2D_z5.log   probe_wake2D_z6.log \
+    probe_wake2D_z7.log   probe_wake2D_z8.log   probe_wake2D_z9.log   probe_wake2D_z10.log  probe_wake2D_z11.log  probe_wake2D_z12.log \
+    probe_wake4D_z1.log   probe_wake4D_z2.log   probe_wake4D_z3.log   probe_wake4D_z4.log   probe_wake4D_z5.log   probe_wake4D_z6.log \
+    probe_gap_z1.log      probe_gap_z2.log      probe_gap_z3.log      probe_gap_z4.log      probe_gap_z5.log      probe_gap_z6.log \
+    probe_gap_z7.log      probe_gap_z8.log      probe_gap_z9.log      probe_gap_z10.log     probe_gap_z11.log     probe_gap_z12.log \
+    probe_ctop_z1.log     probe_ctop_z2.log     probe_ctop_z3.log     probe_ctop_z4.log     probe_ctop_z5.log     probe_ctop_z6.log     probe_ctop_z7.log     probe_ctop_z8.log     probe_ctop_z9.log \
+    probe_outer_z1.log    probe_outer_z2.log    probe_outer_z3.log    probe_outer_z4.log    probe_outer_z5.log    probe_outer_z6.log    probe_outer_z7.log    probe_outer_z8.log    probe_outer_z9.log
