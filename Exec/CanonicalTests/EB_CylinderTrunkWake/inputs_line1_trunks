@@ -47,10 +47,10 @@ erf.eb_boundary_type = "NoSlipWall"
 
 eb2.geometry                  = "cylinder"
 eb2.cylinder_radius           = 0.025
-eb2.cylinder_height           = 0.2805
+eb2.cylinder_height           = 0.2800
 eb2.cylinder_direction        = 2
 eb2.cylinder_has_fluid_inside = 0
-eb2.small_volfrac             = 1.0e-4
+eb2.small_volfrac             = 0.005
 eb2.cylinder_centers          = \
     -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
      0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
@@ -85,6 +85,8 @@ erf.alpha_T                   = 2.113e-5
 erf.alpha_C                   = 2.419e-5
 
 erf.mg_v                      = 0
+erf.eb_mg_bottom_solver       = "algmg"
+erf.eb_mg_type                = "hybrid"
 
 erf.eb_drive_mean_vel         = true
 erf.eb_u_target               = 0.360

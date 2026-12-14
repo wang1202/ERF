@@ -589,20 +589,20 @@ AddEBMeanVelDrivingSources (int level,
             continue;
         }
 
-        const amrex::Box& xbx = mfi.tilebox(amrex::IntVect(1,0,0));
-        const amrex::Box& ybx = mfi.tilebox(amrex::IntVect(0,1,0));
+        const amrex::Box tbx = mfi.nodaltilebox(0);
+        const amrex::Box tby = mfi.nodaltilebox(1);
 
         const auto cons_arr = cons_lev.const_array(mfi);
         const auto xsrc_arr = xmom_src.array(mfi);
         const auto ysrc_arr = ymom_src.array(mfi);
 
-        const auto ax_arr = (ebf_cur != nullptr) ? ebf_cur->getAreaFrac()[0]->const_array(mfi)
-                                                 : amrex::Array4<const amrex::Real>{};
-        const auto ay_arr = (ebf_cur != nullptr) ? ebf_cur->getAreaFrac()[1]->const_array(mfi)
-                                                 : amrex::Array4<const amrex::Real>{};
-        const bool has_af = (ebf_cur != nullptr);
+        const bool has_af = (ebf_cur != nullptr) && ebf_cur->getAreaFrac()[0]->ok(mfi);
+        const auto ax_arr = has_af ? ebf_cur->getAreaFrac()[0]->const_array(mfi)
+                                   : amrex::Array4<const amrex::Real>{};
+        const auto ay_arr = has_af ? ebf_cur->getAreaFrac()[1]->const_array(mfi)
+                                   : amrex::Array4<const amrex::Real>{};
 
-        amrex::ParallelFor(xbx, ybx,
+        amrex::ParallelFor(tbx, tby,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
             if (has_af && ax_arr(i,j,k) <= amrex::Real(0.0)) { return; }

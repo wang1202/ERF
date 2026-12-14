@@ -6,8 +6,10 @@
 #include "ERF_Utils.H"
 #include "ERF_SolverUtils.H"
 
+#include <AMReX_GMRES_MLMG.H>
 #include <AMReX_MLMG.H>
 #include <AMReX_MLEBABecLap.H>
+#include <AMReX_ParmParse.H>
 
 using namespace amrex;
 
@@ -132,7 +134,35 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
 
     MLMG mlmg(mleb);
 
+    ParmParse pp_erf("erf");
     int max_iter = 100;
+    pp_erf.query("eb_mg_max_iter", max_iter);
+
+    std::string eb_bottom_solver = "default";
+    pp_erf.query("eb_mg_bottom_solver", eb_bottom_solver);
+    if (eb_bottom_solver == "algmg") {
+        mlmg.setBottomSolver(MLMG::BottomSolver::algmg);
+    } else if (eb_bottom_solver == "smoother") {
+        mlmg.setBottomSolver(MLMG::BottomSolver::smoother);
+    } else if (eb_bottom_solver == "bicgstab") {
+        mlmg.setBottomSolver(MLMG::BottomSolver::bicgstab);
+    } else if (eb_bottom_solver == "cg") {
+        mlmg.setBottomSolver(MLMG::BottomSolver::cg);
+    } else if (eb_bottom_solver == "bicgcg") {
+        mlmg.setBottomSolver(MLMG::BottomSolver::bicgcg);
+    }
+
+    std::string eb_mg_type = "geometric";
+    pp_erf.query("eb_mg_type", eb_mg_type);
+    if (eb_mg_type == "hybrid") {
+        mlmg.setMultigridType(MLMG::MultigridType::hybrid);
+    } else if (eb_mg_type == "algebraic") {
+        mlmg.setMultigridType(MLMG::MultigridType::algebraic);
+    }
+
+    std::string eb_poisson_solver = "mlmg";
+    pp_erf.query("eb_poisson_solver", eb_poisson_solver);
+
     mlmg.setMaxIter(max_iter);
     mlmg.setVerbose(mg_verbose);
     mlmg.setBottomVerbose(0);
@@ -146,9 +176,20 @@ solve_with_EB_mlmg (int lev, Vector<MultiFab>& rhs, Vector<MultiFab>& phi,
     // Stop the bottom solve well below the tolerance of the solve itself instead.
     mlmg.setBottomToleranceAbs(Real(1.e-4) * abstol);
 
-    mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), reltol, abstol);
+    if (eb_poisson_solver == "gmres_mlmg") {
+        int precond_iters = 2;
+        pp_erf.query("eb_gmres_precond_iters", precond_iters);
+        GMRESMLMG gmres(mlmg);
+        gmres.usePrecond(true);
+        gmres.setPrecondNumIters(precond_iters);
+        gmres.setVerbose(mg_verbose);
+        gmres.setMaxIters(max_iter);
+        gmres.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), reltol, abstol);
+    } else {
+        mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), reltol, abstol);
+    }
 
-    mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes));
+    mlmg.getFluxes(GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(phi));
 
     // The fluxes carry b = -beta: divide it out, so that they are the gradient of phi on every
     // face as with b = -1 (FillZeroAreaFaceFluxes below fills the gradient itself)
