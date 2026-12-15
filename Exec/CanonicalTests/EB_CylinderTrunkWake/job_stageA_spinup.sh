@@ -7,7 +7,7 @@
 #SBATCH --gpus-per-node=4
 #SBATCH --cpus-per-task=32
 #SBATCH --gpu-bind=none
-#SBATCH --time=06:00:00
+#SBATCH --time=12:00:00
 #SBATCH --job-name=erf_canopy_stgA
 #SBATCH --output=erf_canopy_stgA_%j.out
 #SBATCH --error=erf_canopy_stgA_%j.err

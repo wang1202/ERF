@@ -34,7 +34,7 @@ amr.v              = 0
 erf.sum_interval   = 200
 
 erf.check_file     = chk
-erf.check_per      = 5.0
+erf.check_per      = 2.5
 
 erf.plot_file_1    = plt
 erf.plot_per_1     = 14.0

@@ -47,7 +47,7 @@ amr.v              = 0
 erf.sum_interval   = 200
 
 erf.check_file     = chk
-erf.check_per      = 5.0      # Checkpoints at 0, 5, 10, 15, 20, 25, 30 s
+erf.check_per      = 2.5      # Checkpoints every 2.5 s up to 30.0 s
 
 erf.plot_file_1    = plt
 erf.plot_per_1     = 15.0     # Full 3D snapshots at 0, 15, 30 s
