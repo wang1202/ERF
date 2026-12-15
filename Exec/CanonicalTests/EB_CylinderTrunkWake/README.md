@@ -3,7 +3,7 @@
 This case tests biophysical scalar-wake spectral selectivity across a sparse stand of **6 surface-mounted 3-D leafless branching trees** (`eb2.geometry = "trees"`, `114` smooth-union tapered capsules, `h ~ 21.5 – 24.3 cm`: Order-0 trunks `d = 5.2 -> 2.3 cm` [`~1 Hz`], Order-1 primary boughs `d = 2.2 -> 1.3 cm` [`~3 – 4 Hz`], and Order-2 secondary twigs `d = 1.1 -> 0.75 cm` [`~6 – 8 Hz`]) in real air (`nu = 1.50e-5 m^2/s`, `Pr = 0.71`, `Sc = 0.62`, bulk wind `U_bulk = 0.36 m/s`) inside a single-level open-channel DNS domain (`1.152 m x 0.576 m x 0.480 m`, `768 x 384 x 320 = 94.37M` uniform `1.50 mm` cells, `amr.max_level = 0`):
 
 - **Boundaries:** Lateral (`x, y`) Periodic, Bottom (`zlo`) `NoSlipWall`, Top (`zhi`) `SlipWall` (free-slip adiabatic lid).
-- **Forcing:** Spatially uniform horizontal pressure-gradient driving (`U_bulk = 0.36 m/s` along `+x`), plus a weak scalar source restricted strictly to the upper outer layer (`z > 0.34 m`, cosine-tapered over `[0.30, 0.38 m]`, identically `0` below `z = 0.30 m`).
+- **Forcing:** Spatially uniform horizontal pressure-gradient driving (`U_bulk = 0.36 m/s` along `+x`), plus a weak scalar source restricted strictly to the upper outer layer (`z > 0.40 m`, cosine-tapered over `[0.37, 0.43 m]`, identically `0` below `z = 0.37 m` so `z <= 1.5h` is completely source-free).
 - **Accelerated Spin-Up Initialization (`t = 0`):** Rough-wall + canopy log-law `U(z)`, 3-D streak/hairpin velocity modes, and Kolmogorov-weighted (`-5/3`) multi-scale wavy perturbations in `theta`, `qv`, and `scalar`.
 
 ## Branched Two-Line Experimental Design
@@ -30,10 +30,15 @@ sbatch job_line1_trunks.sh
 sbatch job_line2_both.sh
 ```
 
-## Spectral Analysis (`48` 100-Hz Probes)
+## Spectral Analysis (`60` 100-Hz 3-D Sensors Across `12` Towers x `5` Heights)
 
-Stations: `trunk` (`12` trunk/fork wake probes at `z = 5.5, 10.5 cm`), `crown` (`12` branch/twig wake probes at `z = 15.5, 20.0 cm`), `gap` (`6` open-floor aisle probes at `z = 4.5 cm`), `ctop` (`9` crown-top shear-layer probes at `z = 25.5 cm`), and `outer` (`9` outer-layer probes at `z = 29.5 cm`):
+Mean stand tree height `h = 0.2250 m` (`21.0 – 24.1 cm` individual crowns). Twelve horizontal `(x, y)` towers (`6` tree-wake towers `w1..w6` `0.14 m` downstream of each tree + `6` open-aisle gap towers `g1..g6`) are sampled at 5 vertical heights:
+- `z02h` (`z = 0.2h = 0.0450 m`): lower trunk wake & near-floor aisle layer
+- `z06h` (`z = 0.6h = 0.1350 m`): primary branching bough/crown layer
+- `z10h` (`z = 1.0h = 0.2250 m`): tree-top shear layer
+- `z15h` (`z = 1.5h = 0.3375 m`): source-free roughness sublayer / inertial cascade
+- `z20h` (`z = 2.0h = 0.4500 m`): upper outer layer
 
 ```bash
-python3 analyze_trunk_wake_spectra.py --run-dir $PSCRATCH/ERF_Canopy_StageA --station crown --single-window 12.0 30.0 --fmin 0.8 --fmax 10.0
+python3 analyze_trunk_wake_spectra.py --run-dir $PSCRATCH/ERF_Canopy_StageA --station z06h --single-window 12.0 30.0 --fmin 0.8 --fmax 10.0
 ```

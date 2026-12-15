@@ -13,8 +13,8 @@
 #       * Zero heat & zero moisture flux on all trees and lower surface
 #       * Accelerated spin-up via rough-wall + canopy log-law U(z), 3-D streak/hairpin
 #         velocity perturbations, and Kolmogorov-weighted (-5/3) wavy theta & qv modes
-#       * Weak background scalar source ONLY in upper outer layer (z > 0.34 m, tapered
-#         over [0.30, 0.38 m], strictly 0 below z = 0.30 m above the 24.3 cm crowns)
+#       * Weak background scalar source ONLY in upper outer layer (z > 0.40 m, tapered
+#         over [0.37, 0.43 m], strictly 0 below z = 0.37 m so z <= 1.5h is source-free)
 # ==============================================================================
 
 erf.prob_name = "EB Cylinder Wake"
@@ -112,13 +112,13 @@ erf.eb_vel_tau                = 2.00
 erf.eb_shear_u_amp            = 0.0
 erf.eb_shear_v_amp            = 0.0
 
-# Weak scalar source ONLY in upper outer layer (z > 0.34 m, cosine taper [0.30, 0.38 m];
-# strictly 0.0 below z = 0.30 m, clear of the 24.3 cm tree crowns)
+# Weak scalar source ONLY in upper outer layer (z > 0.40 m, cosine taper [0.37, 0.43 m];
+# strictly 0.0 below z = 0.37 m so 0.2h..1.5h sensors are unforced and 2.0h = 0.45 m is in source layer)
 erf.bg_dtheta_dz              = 0.20
 erf.bg_dqv_dz                 = 2.0e-4
 erf.bg_dscal_dz               = 0.20
-erf.bg_source_z_min           = 0.34
-erf.bg_source_z_taper         = 0.08
+erf.bg_source_z_min           = 0.400
+erf.bg_source_z_taper         = 0.060
 
 # Stage A Spin-Up: ALL tree & lower-surface fluxes strictly OFF
 erf.eb_zero_net_scalar_flux   = true
@@ -141,7 +141,7 @@ prob.scalar_0                 = 1.0
 
 prob.use_log_law              = true
 prob.z0_rough                 = 0.004
-prob.canopy_height            = 0.220
+prob.canopy_height            = 0.225
 prob.canopy_atten             = 0.35
 prob.U_0                      = 0.360
 prob.V_0                      = 0.000
@@ -153,30 +153,39 @@ prob.theta_pert_amp           = 0.050
 prob.qv_pert_amp              = 5.0e-5
 prob.scal_pert_amp            = 0.050
 
-# -------------------------- 48 VIRTUAL 100-Hz TREE & CROWN WAKE PROBES --------
-#   - 12 trunk/fork wake probes (+0.11 m downstream) at z = 0.055 m & z = 0.105 m
-#   - 12 branch/twig crown wake probes (+0.135 m downstream) at z = 0.155 m & z = 0.200 m
-#   -  6 open-floor aisle/gap probes at z = 0.045 m
-#   -  9 crown-top shear-layer probes at z = 0.255 m (just above 24.3 cm twig tips)
-#   -  9 unforced outer-layer cascade reference probes at z = 0.295 m
+# -------------------------- 60 VIRTUAL 100-Hz 3-D SENSORS (12 x-y TOWERS x 5 HEIGHTS) --
+# Mean tree height h = 0.2250 m (individual crowns 0.210 - 0.241 m):
+#   - 12 horizontal towers: 6 tree-wake towers w1..w6 (+0.14 m downstream) + 6 open-aisle gap towers g1..g6
+#   - 5 vertical levels:
+#       * z = 0.2h = 0.0450 m (z02h: lower trunk wake & near-floor aisle layer)
+#       * z = 0.6h = 0.1350 m (z06h: primary branching bough/crown layer)
+#       * z = 1.0h = 0.2250 m (z10h: tree-top shear layer)
+#       * z = 1.5h = 0.3375 m (z15h: source-free roughness sublayer / inertial cascade)
+#       * z = 2.0h = 0.4500 m (z20h: upper outer layer)
 erf.sample_point_per       = 0.01
 erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
 
 erf.sample_point_real = \
-    -0.110 -0.155  0.055    0.075  0.135  0.055    0.275 -0.025  0.055    0.470  0.165  0.055    0.655 -0.125  0.055    0.800  0.055  0.055 \
-    -0.110 -0.155  0.105    0.075  0.135  0.105    0.275 -0.025  0.105    0.470  0.165  0.105    0.655 -0.125  0.105    0.800  0.055  0.105 \
-    -0.085 -0.155  0.155    0.100  0.135  0.155    0.300 -0.025  0.155    0.495  0.165  0.155    0.680 -0.125  0.155   -0.327  0.055  0.155 \
-    -0.085 -0.155  0.200    0.100  0.135  0.200    0.300 -0.025  0.200    0.495  0.165  0.200    0.680 -0.125  0.200   -0.327  0.055  0.200 \
-    -0.260  0.010  0.045   -0.060 -0.020  0.045    0.110 -0.210  0.045    0.310  0.020  0.045    0.500  0.030  0.045    0.680 -0.190  0.045 \
-    -0.110 -0.155  0.255    0.075  0.135  0.255    0.275 -0.025  0.255    0.470  0.165  0.255    0.655 -0.125  0.255    0.800  0.055  0.255   -0.060 -0.020  0.255    0.310  0.020  0.255    0.680 -0.190  0.255 \
-    -0.110 -0.155  0.295    0.075  0.135  0.295    0.275 -0.025  0.295    0.470  0.165  0.295    0.655 -0.125  0.295    0.800  0.055  0.295   -0.060 -0.020  0.295    0.310  0.020  0.295    0.680 -0.190  0.295
+    -0.080 -0.155 0.0450    0.105  0.135 0.0450    0.305 -0.025 0.0450    0.500  0.165 0.0450    0.685 -0.125 0.0450   -0.322  0.055 0.0450 \
+    -0.250  0.020 0.0450   -0.050 -0.040 0.0450    0.120 -0.210 0.0450    0.310  0.015 0.0450    0.505  0.035 0.0450    0.685 -0.195 0.0450 \
+    -0.080 -0.155 0.1350    0.105  0.135 0.1350    0.305 -0.025 0.1350    0.500  0.165 0.1350    0.685 -0.125 0.1350   -0.322  0.055 0.1350 \
+    -0.250  0.020 0.1350   -0.050 -0.040 0.1350    0.120 -0.210 0.1350    0.310  0.015 0.1350    0.505  0.035 0.1350    0.685 -0.195 0.1350 \
+    -0.080 -0.155 0.2250    0.105  0.135 0.2250    0.305 -0.025 0.2250    0.500  0.165 0.2250    0.685 -0.125 0.2250   -0.322  0.055 0.2250 \
+    -0.250  0.020 0.2250   -0.050 -0.040 0.2250    0.120 -0.210 0.2250    0.310  0.015 0.2250    0.505  0.035 0.2250    0.685 -0.195 0.2250 \
+    -0.080 -0.155 0.3375    0.105  0.135 0.3375    0.305 -0.025 0.3375    0.500  0.165 0.3375    0.685 -0.125 0.3375   -0.322  0.055 0.3375 \
+    -0.250  0.020 0.3375   -0.050 -0.040 0.3375    0.120 -0.210 0.3375    0.310  0.015 0.3375    0.505  0.035 0.3375    0.685 -0.195 0.3375 \
+    -0.080 -0.155 0.4500    0.105  0.135 0.4500    0.305 -0.025 0.4500    0.500  0.165 0.4500    0.685 -0.125 0.4500   -0.322  0.055 0.4500 \
+    -0.250  0.020 0.4500   -0.050 -0.040 0.4500    0.120 -0.210 0.4500    0.310  0.015 0.4500    0.505  0.035 0.4500    0.685 -0.195 0.4500
 
 erf.sample_point_log = \
-    probe_trunk_z1.log    probe_trunk_z2.log    probe_trunk_z3.log    probe_trunk_z4.log    probe_trunk_z5.log    probe_trunk_z6.log \
-    probe_trunk_z7.log    probe_trunk_z8.log    probe_trunk_z9.log    probe_trunk_z10.log   probe_trunk_z11.log   probe_trunk_z12.log \
-    probe_crown_z1.log    probe_crown_z2.log    probe_crown_z3.log    probe_crown_z4.log    probe_crown_z5.log    probe_crown_z6.log \
-    probe_crown_z7.log    probe_crown_z8.log    probe_crown_z9.log    probe_crown_z10.log   probe_crown_z11.log   probe_crown_z12.log \
-    probe_gap_z1.log      probe_gap_z2.log      probe_gap_z3.log      probe_gap_z4.log      probe_gap_z5.log      probe_gap_z6.log \
-    probe_ctop_z1.log     probe_ctop_z2.log     probe_ctop_z3.log     probe_ctop_z4.log     probe_ctop_z5.log     probe_ctop_z6.log     probe_ctop_z7.log     probe_ctop_z8.log     probe_ctop_z9.log \
-    probe_outer_z1.log    probe_outer_z2.log    probe_outer_z3.log    probe_outer_z4.log    probe_outer_z5.log    probe_outer_z6.log    probe_outer_z7.log    probe_outer_z8.log    probe_outer_z9.log
+    probe_z02h_w1.log   probe_z02h_w2.log   probe_z02h_w3.log   probe_z02h_w4.log   probe_z02h_w5.log   probe_z02h_w6.log \
+    probe_z02h_g1.log   probe_z02h_g2.log   probe_z02h_g3.log   probe_z02h_g4.log   probe_z02h_g5.log   probe_z02h_g6.log \
+    probe_z06h_w1.log   probe_z06h_w2.log   probe_z06h_w3.log   probe_z06h_w4.log   probe_z06h_w5.log   probe_z06h_w6.log \
+    probe_z06h_g1.log   probe_z06h_g2.log   probe_z06h_g3.log   probe_z06h_g4.log   probe_z06h_g5.log   probe_z06h_g6.log \
+    probe_z10h_w1.log   probe_z10h_w2.log   probe_z10h_w3.log   probe_z10h_w4.log   probe_z10h_w5.log   probe_z10h_w6.log \
+    probe_z10h_g1.log   probe_z10h_g2.log   probe_z10h_g3.log   probe_z10h_g4.log   probe_z10h_g5.log   probe_z10h_g6.log \
+    probe_z15h_w1.log   probe_z15h_w2.log   probe_z15h_w3.log   probe_z15h_w4.log   probe_z15h_w5.log   probe_z15h_w6.log \
+    probe_z15h_g1.log   probe_z15h_g2.log   probe_z15h_g3.log   probe_z15h_g4.log   probe_z15h_g5.log   probe_z15h_g6.log \
+    probe_z20h_w1.log   probe_z20h_w2.log   probe_z20h_w3.log   probe_z20h_w4.log   probe_z20h_w5.log   probe_z20h_w6.log \
+    probe_z20h_g1.log   probe_z20h_g2.log   probe_z20h_g3.log   probe_z20h_g4.log   probe_z20h_g5.log   probe_z20h_g6.log

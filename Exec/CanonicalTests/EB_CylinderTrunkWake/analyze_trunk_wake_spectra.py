@@ -5,11 +5,11 @@ Stage A (Unheated Spin-up), Stage B (Heating ON: Line 1 Trunks-Only vs Line 2 Tr
 and Stage C (Heating OFF / Washout).
 
 Usage:
-    # Inspect Stage A spin-up spectra (e.g. t = 12..30 s):
-    python3 analyze_trunk_wake_spectra.py --run-dir . --station trunk --single-window 12.0 30.0
+    # Inspect Stage A spin-up spectra at z = 0.6h (e.g. t = 12..30 s):
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station z06h --single-window 12.0 30.0
 
-    # Full 3-stage analysis on Line 1 or Line 2 (t = 0..86 s):
-    python3 analyze_trunk_wake_spectra.py --run-dir . --station trunk --fmin 0.8 --fmax 8.0
+    # Full 3-stage analysis on Line 1 or Line 2 (e.g. z02h, z06h, z10h, z15h, z20h, z06h_w, z06h_g):
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station z06h_w --fmin 0.8 --fmax 8.0
 """
 
 import argparse
@@ -78,8 +78,8 @@ def compute_welch_slope(t, series_list, t_lo, t_hi, f_lo, f_hi):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=".")
-    ap.add_argument("--station", default="trunk",
-                    help="Probe group tag: trunk, crown, gap, ctop, or outer (or legacy wake2D/wake4D)")
+    ap.add_argument("--station", default="z06h",
+                    help="Probe group tag: z02h, z06h, z10h, z15h, z20h, z06h_w, z06h_g, w, g, or all")
     ap.add_argument("--fmin", type=float, default=0.8, help="Lower fit frequency [Hz]")
     ap.add_argument("--fmax", type=float, default=8.0, help="Upper fit frequency [Hz]")
     ap.add_argument("--single-window", nargs=2, type=float, default=None,
@@ -87,7 +87,12 @@ def main():
     ap.add_argument("--out", default="erf_canopy_spectral_proof.png")
     args = ap.parse_args()
 
-    pattern = os.path.join(args.run_dir, f"probe_{args.station}_z*.log")
+    if args.station == "all":
+        pattern = os.path.join(args.run_dir, "probe_*.log")
+    elif args.station in ("w", "g"):
+        pattern = os.path.join(args.run_dir, f"probe_z*h_{args.station}*.log")
+    else:
+        pattern = os.path.join(args.run_dir, f"probe_{args.station}*.log")
     files = sorted(glob.glob(pattern), key=natural_key)
     if not files:
         raise FileNotFoundError(f"No probe logs matching {pattern}")

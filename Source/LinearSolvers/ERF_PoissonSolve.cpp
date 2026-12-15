@@ -177,6 +177,17 @@ void ERF::project_initial_velocity (int lev, double time, double l_dt)
     const MultiFab* c_vfrac = nullptr;
     if (solverChoice.terrain_type == TerrainType::EB) {
         c_vfrac = &((get_eb(lev).get_const_factory())->getVolFrac());
+        if (time == 0.0 && solverChoice.ebChoice.eb_boundary_type == EBBoundaryType::NoSlipWall) {
+            MultiFab::Multiply(vars_new[lev][Vars::xvel],
+                               get_eb(lev).get_u_const_factory()->getVolFrac(), 0, 0, 1, 0);
+            MultiFab::Multiply(vars_new[lev][Vars::yvel],
+                               get_eb(lev).get_v_const_factory()->getVolFrac(), 0, 0, 1, 0);
+            MultiFab::Multiply(vars_new[lev][Vars::zvel],
+                               get_eb(lev).get_w_const_factory()->getVolFrac(), 0, 0, 1, 0);
+            vars_new[lev][Vars::xvel].FillBoundary(geom[lev].periodicity());
+            vars_new[lev][Vars::yvel].FillBoundary(geom[lev].periodicity());
+            vars_new[lev][Vars::zvel].FillBoundary(geom[lev].periodicity());
+        }
     }
 
     rU_new[lev].setVal(0.0);

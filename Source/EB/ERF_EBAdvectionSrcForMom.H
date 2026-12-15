@@ -139,10 +139,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_u_horz);
 
             amrex::Real interpx = zero;
-            if (icell==ncells_u_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpx = zero;
+            } else if (!u_cflag(i-1,j,k).isRegular() || !u_cflag(i,j,k).isRegular()) {
+                interpx = (rho_u_avg >= zero) ? u(i-1,j,k) : u(i,j,k);
+            } else if (icell==ncells_u_horz) {
                 interp_u_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
             } else if (icell<=1) {
                 interp_u_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                if (!h_is_cen && rho_u_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpx -= myhalf * upw1 * std::copysign(one, rho_u_avg) * (u(i,j,k) - u(i-1,j,k));
+                }
             } else if (icell==2) {
                 if (h_is_cen) {
                     interp_u_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
@@ -173,10 +181,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_u_horz);
 
             amrex::Real interpy = zero;
-            if (jcell==ncells_u_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpy = zero;
+            } else if (!u_cflag(i,j-1,k).isRegular() || !u_cflag(i,j,k).isRegular()) {
+                interpy = (rho_v_avg >= zero) ? u(i,j-1,k) : u(i,j,k);
+            } else if (jcell==ncells_u_horz) {
                 interp_u_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
             } else if (jcell<=1) {
                 interp_u_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                if (!h_is_cen && rho_v_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpy -= myhalf * upw1 * std::copysign(one, rho_v_avg) * (u(i,j,k) - u(i,j-1,k));
+                }
             } else if (jcell==2) {
                 if (h_is_cen) {
                     interp_u_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
@@ -207,10 +223,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_w_avg, upw_frac_v, ncells_u_vert);
 
             amrex::Real interpz = zero;
-            if (kcell==ncells_u_vert) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpz = zero;
+            } else if (!u_cflag(i,j,k-1).isRegular() || !u_cflag(i,j,k).isRegular()) {
+                interpz = (rho_w_avg >= zero) ? u(i,j,k-1) : u(i,j,k);
+            } else if (kcell==ncells_u_vert) {
                 interp_u_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
             } else if (kcell<=1) {
                 interp_u_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                if (!v_is_cen && rho_w_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_v, amrex::Real(0.5));
+                    interpz -= myhalf * upw1 * std::copysign(one, rho_w_avg) * (u(i,j,k) - u(i,j,k-1));
+                }
             } else if (kcell==2) {
                 if (v_is_cen) {
                     interp_u_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
@@ -247,10 +271,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_v_horz);
 
             amrex::Real interpx = zero;
-            if (icell==ncells_v_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpx = zero;
+            } else if (!v_cflag(i-1,j,k).isRegular() || !v_cflag(i,j,k).isRegular()) {
+                interpx = (rho_u_avg >= zero) ? v(i-1,j,k) : v(i,j,k);
+            } else if (icell==ncells_v_horz) {
                 interp_v_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
             } else if (icell<=1) {
                 interp_v_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                if (!h_is_cen && rho_u_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpx -= myhalf * upw1 * std::copysign(one, rho_u_avg) * (v(i,j,k) - v(i-1,j,k));
+                }
             } else if (icell==2) {
                 if (h_is_cen) {
                     interp_v_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
@@ -281,10 +313,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_v_horz);
 
             amrex::Real interpy = zero;
-            if (jcell==ncells_v_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpy = zero;
+            } else if (!v_cflag(i,j-1,k).isRegular() || !v_cflag(i,j,k).isRegular()) {
+                interpy = (rho_v_avg >= zero) ? v(i,j-1,k) : v(i,j,k);
+            } else if (jcell==ncells_v_horz) {
                 interp_v_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
             } else if (jcell<=1) {
                 interp_v_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                if (!h_is_cen && rho_v_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpy -= myhalf * upw1 * std::copysign(one, rho_v_avg) * (v(i,j,k) - v(i,j-1,k));
+                }
             } else if (jcell==2) {
                 if (h_is_cen) {
                     interp_v_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
@@ -315,10 +355,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_w_avg, upw_frac_v, ncells_v_vert);
 
             amrex::Real interpz = zero;
-            if (kcell==ncells_v_vert) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpz = zero;
+            } else if (!v_cflag(i,j,k-1).isRegular() || !v_cflag(i,j,k).isRegular()) {
+                interpz = (rho_w_avg >= zero) ? v(i,j,k-1) : v(i,j,k);
+            } else if (kcell==ncells_v_vert) {
                 interp_v_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
             } else if (kcell<=1) {
                 interp_v_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                if (!v_is_cen && rho_w_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_v, amrex::Real(0.5));
+                    interpz -= myhalf * upw1 * std::copysign(one, rho_w_avg) * (v(i,j,k) - v(i,j,k-1));
+                }
             } else if (kcell==2) {
                 if (v_is_cen) {
                     interp_v_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
@@ -355,10 +403,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_u_avg, upw_frac_h, ncells_w_horz);
 
             amrex::Real interpx = zero;
-            if (icell==ncells_w_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpx = zero;
+            } else if (!w_cflag(i-1,j,k).isRegular() || !w_cflag(i,j,k).isRegular()) {
+                interpx = (rho_u_avg >= zero) ? w(i-1,j,k) : w(i,j,k);
+            } else if (icell==ncells_w_horz) {
                 interp_w_horz.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
             } else if (icell<=1) {
                 interp_w_CEN2.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
+                if (!h_is_cen && rho_u_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpx -= myhalf * upw1 * std::copysign(one, rho_u_avg) * (w(i,j,k) - w(i-1,j,k));
+                }
             } else if (icell==2) {
                 if (h_is_cen) {
                     interp_w_CEN4.InterpolateInX(i,j,k,0,interpx,rho_u_avg);
@@ -389,10 +445,18 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 n_lo, n_hi, rho_v_avg, upw_frac_h, ncells_w_horz);
 
             amrex::Real interpy = zero;
-            if (jcell==ncells_w_horz) {
+            if (n_lo == 0 || n_hi == 0) {
+                interpy = zero;
+            } else if (!w_cflag(i,j-1,k).isRegular() || !w_cflag(i,j,k).isRegular()) {
+                interpy = (rho_v_avg >= zero) ? w(i,j-1,k) : w(i,j,k);
+            } else if (jcell==ncells_w_horz) {
                 interp_w_horz.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
             } else if (jcell<=1) {
                 interp_w_CEN2.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
+                if (!h_is_cen && rho_v_avg != zero) {
+                    const amrex::Real upw1 = amrex::max(upw_frac_h, amrex::Real(0.5));
+                    interpy -= myhalf * upw1 * std::copysign(one, rho_v_avg) * (w(i,j,k) - w(i,j-1,k));
+                }
             } else if (jcell==2) {
                 if (h_is_cen) {
                     interp_w_CEN4.InterpolateInY(i,j,k,0,interpy,rho_v_avg);
@@ -436,12 +500,20 @@ EBAdvectionSrcForMomWrapper (const amrex::Vector<amrex::Box>& bxx_grown,
                 }
 
                 amrex::Real interpz = zero;
-                if (kcell==ncells_w_vert) {
+                if (n_lo == 0 || n_hi == 0) {
+                    interpz = zero;
+                } else if (!w_cflag(i,j,k-1).isRegular() || !w_cflag(i,j,k).isRegular()) {
+                    interpz = (rho_w_avg >= zero) ? w(i,j,k-1) : w(i,j,k);
+                } else if (kcell==ncells_w_vert) {
                     interp_w_vert.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                 } else if (wall_cen4) {
                     interp_w_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
                 } else if (kcell<=1) {
                     interp_w_CEN2.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);
+                    if (!v_is_cen && rho_w_avg != zero) {
+                        const amrex::Real upw1 = amrex::max(upw_frac_v, amrex::Real(0.5));
+                        interpz -= myhalf * upw1 * std::copysign(one, rho_w_avg) * (w(i,j,k) - w(i,j,k-1));
+                    }
                 } else if (kcell==2) {
                     if (v_is_cen) {
                         interp_w_CEN4.InterpolateInZ(i,j,k,0,interpz,rho_w_avg);

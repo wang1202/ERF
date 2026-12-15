@@ -94,14 +94,16 @@ redistribute_term ( int ncomp,
 
             std::string redistribution_type = "StateRedist";
 
-            // State redist acts on the state.
+            // State redist acts on the state. Use piecewise-constant (TVD, max_order=0)
+            // merging on staggered momenta so acute 3-D cut pockets cannot overshoot.
+            const int srd_order = (igrid >= 0) ? 0 : 2;
             Array4<Real const> state_arr = state.const_array(mfi);
             ApplyRedistribution( bx_cc, ncomp, out, in, state_arr,
                                  scratch, flag,
                                  apx, apy, apz, vfrac,
                                  fcx, fcy, fcz, ccc,
                                  bc, geom_used, local_dt, redistribution_type,
-                                 false, 2, 0.5_rt, {});
+                                 false, srd_order, 0.5_rt, {});
         }
         else
         {
