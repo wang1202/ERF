@@ -1,11 +1,10 @@
 # ==============================================================================
-# ERF Input Deck — Line 2 (Trunks + Floor Heated): Sparse 6-Trunk Open-Channel DNS
+# ERF Input Deck — Line 2 (Stages B & C): Heating on 3-D Trees + Floor (30 -> 86 s)
 # ==============================================================================
-# Restarts from Stage A checkpoint at t = 30.0 s and runs through Stages B & C:
-#   - Stage B [30.0, 58.0 s]: Heating ON at equal flux per unit area (0.060 K m/s)
-#                             on BOTH the 6 trunks (eb_th_flux = 0.060) AND the
-#                             open lower surface (zlo_th_flux = 0.060)
-#   - Stage C [58.0, 86.0 s]: Heating OFF on all surfaces (washout / relaxation)
+# Branches from Stage A checkpoint at t = 30.0 s:
+#   - Stage B [30.0, 58.0 s]: Equal sensible heat flux per unit area (0.060 K*m/s) ON
+#     both ALL 6 3-D TREES (eb_th_flux) AND OPEN LOWER SURFACE (zlo_th_flux).
+#   - Stage C [58.0, 86.0 s]: All heating turned OFF (decay / relaxation phase).
 # ==============================================================================
 
 erf.prob_name = "EB Cylinder Wake"
@@ -26,11 +25,10 @@ zlo.type             = "NoSlipWall"
 zhi.type             = "SlipWall"
 
 amr.max_level        = 0
-amr.blocking_factor  = 32
-amr.max_grid_size    = 64
+amr.blocking_factor  = 16
+amr.max_grid_size    = 48
 
 erf.cfl            = 0.50
-
 erf.v              = 0
 amr.v              = 0
 erf.sum_interval   = 200
@@ -39,22 +37,24 @@ erf.check_file     = chk
 erf.check_per      = 5.0
 
 erf.plot_file_1    = plt
-erf.plot_per_1     = 20.0
+erf.plot_per_1     = 14.0
 erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta scalar qv volfrac
 
 erf.terrain_type     = "EB"
 erf.write_eb_surface = false
 erf.eb_boundary_type = "NoSlipWall"
 
-eb2.geometry                  = "cylinder"
-eb2.cylinder_radius           = 0.025
-eb2.cylinder_height           = 0.2800
-eb2.cylinder_direction        = 2
-eb2.cylinder_has_fluid_inside = 0
-eb2.small_volfrac             = 0.005
-eb2.cylinder_centers          = \
-    -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
-     0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
+eb2.geometry            = "trees"
+eb2.small_volfrac       = 1.0e-4
+eb2.cover_multiple_cuts = 1
+eb2.tree_smooth_k    = 0.0055
+eb2.tree_base_radius = 0.0260
+eb2.tree_fork_height = 0.1180
+eb2.tree_n_boughs    = 4
+eb2.tree_seed_offset = 100
+eb2.tree_centers     = \
+    -0.220 -0.155  1.02   -0.035  0.135  0.96    0.165 -0.025  1.04 \
+     0.360  0.165  0.95    0.545 -0.125  1.00    0.690  0.055  0.98
 
 erf.compressibility_type      = Anelastic
 erf.moisture_model            = "MoistNoCondensation"
@@ -66,12 +66,10 @@ erf.dycore_horiz_adv_type     = "Blended_3rd4th"
 erf.dycore_vert_adv_type      = "Blended_3rd4th"
 erf.dycore_horiz_upw_frac     = 0.20
 erf.dycore_vert_upw_frac      = 0.20
-
 erf.dryscal_horiz_adv_type    = "Blended_3rd4th"
 erf.dryscal_vert_adv_type     = "Blended_3rd4th"
 erf.dryscal_horiz_upw_frac    = 0.20
 erf.dryscal_vert_upw_frac     = 0.20
-
 erf.moistscal_horiz_adv_type  = "Blended_3rd4th"
 erf.moistscal_vert_adv_type   = "Blended_3rd4th"
 erf.moistscal_horiz_upw_frac  = 0.20
@@ -99,10 +97,10 @@ erf.eb_shear_v_amp            = 0.0
 erf.bg_dtheta_dz              = 0.20
 erf.bg_dqv_dz                 = 2.0e-4
 erf.bg_dscal_dz               = 0.20
-erf.bg_source_z_min           = 0.30
+erf.bg_source_z_min           = 0.34
 erf.bg_source_z_taper         = 0.08
 
-# Line 2: Heating ON on BOTH TRUNKS AND LOWER SURFACE in Stage B [30.0, 58.0 s], OFF in Stage C [58.0, 86.0 s]
+# Line 2: Equal flux per unit area ON BOTH 3-D TREES AND LOWER SURFACE in Stage B [30.0, 58.0 s]
 erf.eb_zero_net_scalar_flux   = true
 erf.eb_flux_ramp_time         = 2.0
 
@@ -128,7 +126,7 @@ prob.qv_0                     = 0.010
 prob.scalar_0                 = 1.0
 prob.use_log_law              = true
 prob.z0_rough                 = 0.004
-prob.canopy_height            = 0.140
+prob.canopy_height            = 0.220
 prob.canopy_atten             = 0.35
 prob.U_0                      = 0.360
 prob.V_0                      = 0.000
@@ -144,19 +142,19 @@ erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
 
 erf.sample_point_real = \
-    -0.120 -0.195  0.055    0.065  0.145  0.055    0.265 -0.025  0.055    0.460  0.225  0.055    0.645 -0.115  0.055    0.790  0.065  0.055 \
-    -0.120 -0.195  0.095    0.065  0.145  0.095    0.265 -0.025  0.095    0.460  0.225  0.095    0.645 -0.115  0.095    0.790  0.065  0.095 \
-    -0.020 -0.195  0.070    0.165  0.145  0.070    0.365 -0.025  0.070    0.560  0.225  0.070    0.745 -0.115  0.070   -0.262  0.065  0.070 \
-    -0.250 -0.060  0.035   -0.060  0.020  0.035    0.120 -0.220  0.035    0.310  0.095  0.035    0.500 -0.240  0.035    0.680 -0.220  0.035 \
-    -0.250 -0.060  0.070   -0.060  0.020  0.070    0.120 -0.220  0.070    0.310  0.095  0.070    0.500 -0.240  0.070    0.680 -0.220  0.070 \
-    -0.120 -0.195  0.155    0.065  0.145  0.155    0.265 -0.025  0.155    0.460  0.225  0.155    0.645 -0.115  0.155    0.790  0.065  0.155   -0.060  0.020  0.155    0.310  0.095  0.155    0.680 -0.220  0.155 \
-    -0.120 -0.195  0.230    0.065  0.145  0.230    0.265 -0.025  0.230    0.460  0.225  0.230    0.645 -0.115  0.230    0.790  0.065  0.230   -0.060  0.020  0.230    0.310  0.095  0.230    0.680 -0.220  0.230
+    -0.110 -0.155  0.055    0.075  0.135  0.055    0.275 -0.025  0.055    0.470  0.165  0.055    0.655 -0.125  0.055    0.800  0.055  0.055 \
+    -0.110 -0.155  0.105    0.075  0.135  0.105    0.275 -0.025  0.105    0.470  0.165  0.105    0.655 -0.125  0.105    0.800  0.055  0.105 \
+    -0.085 -0.155  0.155    0.100  0.135  0.155    0.300 -0.025  0.155    0.495  0.165  0.155    0.680 -0.125  0.155   -0.327  0.055  0.155 \
+    -0.085 -0.155  0.200    0.100  0.135  0.200    0.300 -0.025  0.200    0.495  0.165  0.200    0.680 -0.125  0.200   -0.327  0.055  0.200 \
+    -0.260  0.010  0.045   -0.060 -0.020  0.045    0.110 -0.210  0.045    0.310  0.020  0.045    0.500  0.030  0.045    0.680 -0.190  0.045 \
+    -0.110 -0.155  0.255    0.075  0.135  0.255    0.275 -0.025  0.255    0.470  0.165  0.255    0.655 -0.125  0.255    0.800  0.055  0.255   -0.060 -0.020  0.255    0.310  0.020  0.255    0.680 -0.190  0.255 \
+    -0.110 -0.155  0.295    0.075  0.135  0.295    0.275 -0.025  0.295    0.470  0.165  0.295    0.655 -0.125  0.295    0.800  0.055  0.295   -0.060 -0.020  0.295    0.310  0.020  0.295    0.680 -0.190  0.295
 
 erf.sample_point_log = \
-    probe_wake2D_z1.log   probe_wake2D_z2.log   probe_wake2D_z3.log   probe_wake2D_z4.log   probe_wake2D_z5.log   probe_wake2D_z6.log \
-    probe_wake2D_z7.log   probe_wake2D_z8.log   probe_wake2D_z9.log   probe_wake2D_z10.log  probe_wake2D_z11.log  probe_wake2D_z12.log \
-    probe_wake4D_z1.log   probe_wake4D_z2.log   probe_wake4D_z3.log   probe_wake4D_z4.log   probe_wake4D_z5.log   probe_wake4D_z6.log \
+    probe_trunk_z1.log    probe_trunk_z2.log    probe_trunk_z3.log    probe_trunk_z4.log    probe_trunk_z5.log    probe_trunk_z6.log \
+    probe_trunk_z7.log    probe_trunk_z8.log    probe_trunk_z9.log    probe_trunk_z10.log   probe_trunk_z11.log   probe_trunk_z12.log \
+    probe_crown_z1.log    probe_crown_z2.log    probe_crown_z3.log    probe_crown_z4.log    probe_crown_z5.log    probe_crown_z6.log \
+    probe_crown_z7.log    probe_crown_z8.log    probe_crown_z9.log    probe_crown_z10.log   probe_crown_z11.log   probe_crown_z12.log \
     probe_gap_z1.log      probe_gap_z2.log      probe_gap_z3.log      probe_gap_z4.log      probe_gap_z5.log      probe_gap_z6.log \
-    probe_gap_z7.log      probe_gap_z8.log      probe_gap_z9.log      probe_gap_z10.log     probe_gap_z11.log     probe_gap_z12.log \
     probe_ctop_z1.log     probe_ctop_z2.log     probe_ctop_z3.log     probe_ctop_z4.log     probe_ctop_z5.log     probe_ctop_z6.log     probe_ctop_z7.log     probe_ctop_z8.log     probe_ctop_z9.log \
     probe_outer_z1.log    probe_outer_z2.log    probe_outer_z3.log    probe_outer_z4.log    probe_outer_z5.log    probe_outer_z6.log    probe_outer_z7.log    probe_outer_z8.log    probe_outer_z9.log

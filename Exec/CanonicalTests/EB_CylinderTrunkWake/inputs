@@ -1,18 +1,20 @@
 # ==============================================================================
-# ERF Input Deck — Stage A (Shared Spin-Up): Sparse 6-Trunk Open-Channel DNS
+# ERF Input Deck — Stage A (Shared Spin-Up): Sparse 6-Tree 3-D Branching DNS
 # ==============================================================================
 # Physical Setup:
 #   - Domain: 1.152 m x 0.576 m x 0.480 m (768 x 384 x 320, dx = 1.50 mm uniform, ZERO AMR)
 #   - Boundaries: Lateral (x, y) Periodic | Bottom (zlo) NoSlipWall | Top (zhi) SlipWall
 #   - PGF Mean Wind: U_bulk = 0.36 m/s along +x (eb_drive_mean_vel, zero artificial shear)
-#   - 6 Sparse Finite Trunks: d = 5.0 cm (R = 0.025 m), h = 14.0 cm (z in [0, 0.140 m])
-#     shedding vortex perturbations at f_s ~ 1.0 Hz (Re_d ~ 970, aspect ratio h/d = 2.8)
+#   - 6 Sparse Leafless 3-D Branching Trees (114 smooth-union tapered capsules, h ~ 21.5-24.3 cm):
+#       * Order-0 Trunk:  d = 5.2 -> 2.3 cm (~0.9 - 1.5 Hz wake injection)
+#       * Order-1 Boughs: d = 2.2 -> 1.3 cm (~2.8 - 4.5 Hz wake injection)
+#       * Order-2 Twigs:  d = 1.1 -> 0.75 cm (>= 5 dx, ~5.5 - 8.5 Hz wake injection)
 #   - Stage A (0.0 -> 30.0 s):
-#       * Zero heat & zero moisture flux on all trunks and lower surface
+#       * Zero heat & zero moisture flux on all trees and lower surface
 #       * Accelerated spin-up via rough-wall + canopy log-law U(z), 3-D streak/hairpin
 #         velocity perturbations, and Kolmogorov-weighted (-5/3) wavy theta & qv modes
-#       * Weak background scalar source ONLY in upper outer layer (z > 0.30 m, tapered
-#         over [0.26, 0.34 m], strictly 0 below z = 0.26 m)
+#       * Weak background scalar source ONLY in upper outer layer (z > 0.34 m, tapered
+#         over [0.30, 0.38 m], strictly 0 below z = 0.30 m above the 24.3 cm crowns)
 # ==============================================================================
 
 erf.prob_name = "EB Cylinder Wake"
@@ -34,8 +36,8 @@ zlo.type             = "NoSlipWall"
 zhi.type             = "SlipWall"
 
 amr.max_level        = 0
-amr.blocking_factor  = 32
-amr.max_grid_size    = 64                       # 12 x 6 x 5 = 360 uniform 64^3 GPU boxes
+amr.blocking_factor  = 16
+amr.max_grid_size    = 48     # 16 x 8 x 1 = 128 column boxes (exact 2 boxes/GPU on 16 nodes)
 
 # -------------------------- TIME STEPPING & I/O -------------------------------
 erf.cfl            = 0.50
@@ -51,22 +53,22 @@ erf.plot_file_1    = plt
 erf.plot_per_1     = 15.0     # Full 3D snapshots at 0, 15, 30 s
 erf.plot_vars_1    = density x_velocity y_velocity z_velocity theta scalar qv volfrac
 
-# -------------------------- EMBEDDED BOUNDARY (6 SPARSE TRUNKS) ---------------
-# Each cylinder has R = 0.025 m (d = 5.0 cm) and total length 0.280 m centered at z = 0.0,
-# extending from z = -0.140 m through the z = 0 floor to a flat top cap at z = +0.140 m (h = 14 cm).
+# -------------------------- EMBEDDED BOUNDARY (6 3-D BRANCHING TREES) ---------
 erf.terrain_type     = "EB"
 erf.write_eb_surface = false
 erf.eb_boundary_type = "NoSlipWall"
 
-eb2.geometry                  = "cylinder"
-eb2.cylinder_radius           = 0.025
-eb2.cylinder_height           = 0.2800
-eb2.cylinder_direction        = 2
-eb2.cylinder_has_fluid_inside = 0
-eb2.small_volfrac             = 0.005
-eb2.cylinder_centers          = \
-    -0.220 -0.195  0.000   -0.035  0.145  0.000    0.165 -0.025  0.000 \
-     0.360  0.225  0.000    0.545 -0.115  0.000    0.690  0.065  0.000
+eb2.geometry            = "trees"
+eb2.small_volfrac       = 1.0e-4
+eb2.cover_multiple_cuts = 1
+eb2.tree_smooth_k    = 0.0055
+eb2.tree_base_radius = 0.0260
+eb2.tree_fork_height = 0.1180
+eb2.tree_n_boughs    = 4
+eb2.tree_seed_offset = 100
+eb2.tree_centers     = \
+    -0.220 -0.155  1.02   -0.035  0.135  0.96    0.165 -0.025  1.04 \
+     0.360  0.165  0.95    0.545 -0.125  1.00    0.690  0.055  0.98
 
 # -------------------------- SOLVER & REAL-AIR DNS TRANSPORT -------------------
 erf.compressibility_type      = Anelastic
@@ -103,7 +105,6 @@ erf.eb_mg_bottom_solver       = "algmg"
 erf.eb_mg_type                = "hybrid"
 
 # -------------------------- PGF WIND DRIVING & OUTER SCALAR SOURCE ------------
-# 1. Spatially uniform horizontal PGF maintaining U_bulk = 0.36 m/s along +x (zero body shear)
 erf.eb_drive_mean_vel         = true
 erf.eb_u_target               = 0.360
 erf.eb_v_target               = 0.000
@@ -111,15 +112,15 @@ erf.eb_vel_tau                = 2.00
 erf.eb_shear_u_amp            = 0.0
 erf.eb_shear_v_amp            = 0.0
 
-# 2. Weak scalar source ONLY in upper outer layer (z > 0.30 m, cosine taper [0.26, 0.34 m];
-#    strictly 0.0 below z = 0.26 m so canopy & trunk wakes have zero artificial -w' source!)
+# Weak scalar source ONLY in upper outer layer (z > 0.34 m, cosine taper [0.30, 0.38 m];
+# strictly 0.0 below z = 0.30 m, clear of the 24.3 cm tree crowns)
 erf.bg_dtheta_dz              = 0.20
 erf.bg_dqv_dz                 = 2.0e-4
 erf.bg_dscal_dz               = 0.20
-erf.bg_source_z_min           = 0.30
+erf.bg_source_z_min           = 0.34
 erf.bg_source_z_taper         = 0.08
 
-# 3. Stage A Spin-Up: ALL trunk & lower-surface fluxes strictly OFF
+# Stage A Spin-Up: ALL tree & lower-surface fluxes strictly OFF
 erf.eb_zero_net_scalar_flux   = true
 erf.eb_flux_ramp_time         = 2.0
 erf.eb_th_flux                = 0.0
@@ -140,7 +141,7 @@ prob.scalar_0                 = 1.0
 
 prob.use_log_law              = true
 prob.z0_rough                 = 0.004
-prob.canopy_height            = 0.140
+prob.canopy_height            = 0.220
 prob.canopy_atten             = 0.35
 prob.U_0                      = 0.360
 prob.V_0                      = 0.000
@@ -152,30 +153,30 @@ prob.theta_pert_amp           = 0.050
 prob.qv_pert_amp              = 5.0e-5
 prob.scal_pert_amp            = 0.050
 
-# -------------------------- 48 VIRTUAL 100-Hz CANOPY & WAKE PROBES ------------
-#   - 12 near-wake probes (x_trunk + 2d = +0.10 m) at z = 0.055 m & z = 0.095 m
-#   -  6 mid-wake probes  (x_trunk + 4d = +0.20 m) at z = 0.070 m
-#   - 12 open-floor aisle/gap probes at z = 0.035 m & z = 0.070 m
-#   -  9 canopy-top shear-layer probes at z = 0.155 m (just above h = 0.140 m)
-#   -  9 unforced outer-layer cascade reference probes at z = 0.230 m
+# -------------------------- 48 VIRTUAL 100-Hz TREE & CROWN WAKE PROBES --------
+#   - 12 trunk/fork wake probes (+0.11 m downstream) at z = 0.055 m & z = 0.105 m
+#   - 12 branch/twig crown wake probes (+0.135 m downstream) at z = 0.155 m & z = 0.200 m
+#   -  6 open-floor aisle/gap probes at z = 0.045 m
+#   -  9 crown-top shear-layer probes at z = 0.255 m (just above 24.3 cm twig tips)
+#   -  9 unforced outer-layer cascade reference probes at z = 0.295 m
 erf.sample_point_per       = 0.01
 erf.sample_point_precision = 12
 erf.sample_point_vars      = x_velocity y_velocity z_velocity theta scalar qv volfrac
 
 erf.sample_point_real = \
-    -0.120 -0.195  0.055    0.065  0.145  0.055    0.265 -0.025  0.055    0.460  0.225  0.055    0.645 -0.115  0.055    0.790  0.065  0.055 \
-    -0.120 -0.195  0.095    0.065  0.145  0.095    0.265 -0.025  0.095    0.460  0.225  0.095    0.645 -0.115  0.095    0.790  0.065  0.095 \
-    -0.020 -0.195  0.070    0.165  0.145  0.070    0.365 -0.025  0.070    0.560  0.225  0.070    0.745 -0.115  0.070   -0.262  0.065  0.070 \
-    -0.250 -0.060  0.035   -0.060  0.020  0.035    0.120 -0.220  0.035    0.310  0.095  0.035    0.500 -0.240  0.035    0.680 -0.220  0.035 \
-    -0.250 -0.060  0.070   -0.060  0.020  0.070    0.120 -0.220  0.070    0.310  0.095  0.070    0.500 -0.240  0.070    0.680 -0.220  0.070 \
-    -0.120 -0.195  0.155    0.065  0.145  0.155    0.265 -0.025  0.155    0.460  0.225  0.155    0.645 -0.115  0.155    0.790  0.065  0.155   -0.060  0.020  0.155    0.310  0.095  0.155    0.680 -0.220  0.155 \
-    -0.120 -0.195  0.230    0.065  0.145  0.230    0.265 -0.025  0.230    0.460  0.225  0.230    0.645 -0.115  0.230    0.790  0.065  0.230   -0.060  0.020  0.230    0.310  0.095  0.230    0.680 -0.220  0.230
+    -0.110 -0.155  0.055    0.075  0.135  0.055    0.275 -0.025  0.055    0.470  0.165  0.055    0.655 -0.125  0.055    0.800  0.055  0.055 \
+    -0.110 -0.155  0.105    0.075  0.135  0.105    0.275 -0.025  0.105    0.470  0.165  0.105    0.655 -0.125  0.105    0.800  0.055  0.105 \
+    -0.085 -0.155  0.155    0.100  0.135  0.155    0.300 -0.025  0.155    0.495  0.165  0.155    0.680 -0.125  0.155   -0.327  0.055  0.155 \
+    -0.085 -0.155  0.200    0.100  0.135  0.200    0.300 -0.025  0.200    0.495  0.165  0.200    0.680 -0.125  0.200   -0.327  0.055  0.200 \
+    -0.260  0.010  0.045   -0.060 -0.020  0.045    0.110 -0.210  0.045    0.310  0.020  0.045    0.500  0.030  0.045    0.680 -0.190  0.045 \
+    -0.110 -0.155  0.255    0.075  0.135  0.255    0.275 -0.025  0.255    0.470  0.165  0.255    0.655 -0.125  0.255    0.800  0.055  0.255   -0.060 -0.020  0.255    0.310  0.020  0.255    0.680 -0.190  0.255 \
+    -0.110 -0.155  0.295    0.075  0.135  0.295    0.275 -0.025  0.295    0.470  0.165  0.295    0.655 -0.125  0.295    0.800  0.055  0.295   -0.060 -0.020  0.295    0.310  0.020  0.295    0.680 -0.190  0.295
 
 erf.sample_point_log = \
-    probe_wake2D_z1.log   probe_wake2D_z2.log   probe_wake2D_z3.log   probe_wake2D_z4.log   probe_wake2D_z5.log   probe_wake2D_z6.log \
-    probe_wake2D_z7.log   probe_wake2D_z8.log   probe_wake2D_z9.log   probe_wake2D_z10.log  probe_wake2D_z11.log  probe_wake2D_z12.log \
-    probe_wake4D_z1.log   probe_wake4D_z2.log   probe_wake4D_z3.log   probe_wake4D_z4.log   probe_wake4D_z5.log   probe_wake4D_z6.log \
+    probe_trunk_z1.log    probe_trunk_z2.log    probe_trunk_z3.log    probe_trunk_z4.log    probe_trunk_z5.log    probe_trunk_z6.log \
+    probe_trunk_z7.log    probe_trunk_z8.log    probe_trunk_z9.log    probe_trunk_z10.log   probe_trunk_z11.log   probe_trunk_z12.log \
+    probe_crown_z1.log    probe_crown_z2.log    probe_crown_z3.log    probe_crown_z4.log    probe_crown_z5.log    probe_crown_z6.log \
+    probe_crown_z7.log    probe_crown_z8.log    probe_crown_z9.log    probe_crown_z10.log   probe_crown_z11.log   probe_crown_z12.log \
     probe_gap_z1.log      probe_gap_z2.log      probe_gap_z3.log      probe_gap_z4.log      probe_gap_z5.log      probe_gap_z6.log \
-    probe_gap_z7.log      probe_gap_z8.log      probe_gap_z9.log      probe_gap_z10.log     probe_gap_z11.log     probe_gap_z12.log \
     probe_ctop_z1.log     probe_ctop_z2.log     probe_ctop_z3.log     probe_ctop_z4.log     probe_ctop_z5.log     probe_ctop_z6.log     probe_ctop_z7.log     probe_ctop_z8.log     probe_ctop_z9.log \
     probe_outer_z1.log    probe_outer_z2.log    probe_outer_z3.log    probe_outer_z4.log    probe_outer_z5.log    probe_outer_z6.log    probe_outer_z7.log    probe_outer_z8.log    probe_outer_z9.log

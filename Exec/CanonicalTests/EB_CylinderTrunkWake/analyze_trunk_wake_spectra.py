@@ -6,10 +6,10 @@ and Stage C (Heating OFF / Washout).
 
 Usage:
     # Inspect Stage A spin-up spectra (e.g. t = 12..30 s):
-    python3 analyze_trunk_wake_spectra.py --run-dir . --station wake2D --single-window 12.0 30.0
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station trunk --single-window 12.0 30.0
 
     # Full 3-stage analysis on Line 1 or Line 2 (t = 0..86 s):
-    python3 analyze_trunk_wake_spectra.py --run-dir . --station wake2D --fmin 0.8 --fmax 8.0
+    python3 analyze_trunk_wake_spectra.py --run-dir . --station trunk --fmin 0.8 --fmax 8.0
 """
 
 import argparse
@@ -78,8 +78,8 @@ def compute_welch_slope(t, series_list, t_lo, t_hi, f_lo, f_hi):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=".")
-    ap.add_argument("--station", default="wake2D",
-                    help="Probe group tag: wake2D, wake4D, gap, ctop, or outer")
+    ap.add_argument("--station", default="trunk",
+                    help="Probe group tag: trunk, crown, gap, ctop, or outer (or legacy wake2D/wake4D)")
     ap.add_argument("--fmin", type=float, default=0.8, help="Lower fit frequency [Hz]")
     ap.add_argument("--fmax", type=float, default=8.0, help="Upper fit frequency [Hz]")
     ap.add_argument("--single-window", nargs=2, type=float, default=None,
