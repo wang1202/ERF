@@ -362,6 +362,22 @@ Particle population and motion
 | **prescribed_w**                                | the prescribed updraft [m/s] used in that mode; a value  | Real                                             | 0.0                                 |
 |                                                 | of zero selects a sinusoidal pulse instead of a constant |                                                  |                                     |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
+| **wall_normal_interp**                          | MAC velocity interpolation scheme: ``linear``,           | ``linear``, ``lagrange_3node_noslip``,           | ``linear``                          |
+|                                                 | ``lagrange_3node_noslip``, and                           | ``lagrange_3node_onesided``,                     |                                     |
+|                                                 | ``lagrange_3node_onesided`` act in the wall-adjacent     | ``divfree_consistent``                           |                                     |
+|                                                 | cell, whereas ``divfree_consistent`` switches every      |                                                  |                                     |
+|                                                 | velocity component across the whole domain to quadratic  |                                                  |                                     |
+|                                                 | B-splines (exact :math:`\nabla\cdot\mathbf{U}=0` on      |                                                  |                                     |
+|                                                 | uniform Cartesian grids only)                            |                                                  |                                     |
++-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
+| **wall_tangential_interp**                      | tangential MAC velocity reconstruction in the wall       | ``ext_dir``, ``foextrap``, ``reflect_odd``,      | ``ext_dir`` (``divfree_noslip``     |
+|                                                 | half-cell adjacent to ``NoSlipWall`` or                  | ``divfree_noslip``                               | when ``wall_normal_interp`` is      |
+|                                                 | ``surface_layer`` (``foextrap`` aborts on moving         |                                                  | ``divfree_consistent``)             |
+|                                                 | ``NoSlipWall``)                                          |                                                  |                                     |
++-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
+| **advection_integrator**                        | trajectory time-stepping scheme on the frozen :math:`t^n`| ``forward_euler`` (``euler``), ``rk2``           | ``forward_euler``                   |
+|                                                 | velocity field                                           | (``midpoint``)                                   |                                     |
++-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+
 | **split_merge_amr**                             | split and merge particles as they cross AMR level        | Boolean                                          | false                               |
 |                                                 | boundaries                                               |                                                  |                                     |
 +-------------------------------------------------+----------------------------------------------------------+--------------------------------------------------+-------------------------------------+

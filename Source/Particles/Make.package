@@ -19,6 +19,7 @@ CEXE_headers += ERF_ParticleData.H
 CEXE_headers += ERFPC.H
 CEXE_headers += ERFPCParticleToMesh.H
 CEXE_headers += ERF_SDInitialization.H
+CEXE_headers += ERF_SDMacInterpolate.H
 CEXE_headers += ERF_SDWallLoss.H
 CEXE_headers += ERF_SDWallLossHistory.H
 CEXE_headers += ERF_SuperDropletPC.H

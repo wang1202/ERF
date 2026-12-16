@@ -61,6 +61,13 @@ super_droplets_moisture.include_cold_processes = false
 super_droplets_moisture.include_advection = false
 super_droplets_moisture.advect_with_flow = false
 super_droplets_moisture.advect_with_gravity = false
+# Near-wall MAC velocity interpolation and trajectory integration options:
+#   wall_normal_interp     = linear | lagrange_3node_noslip | lagrange_3node_onesided | divfree_consistent
+#   wall_tangential_interp = ext_dir | foextrap | reflect_odd | divfree_noslip
+#   advection_integrator   = forward_euler | rk2
+super_droplets_moisture.wall_normal_interp = linear
+super_droplets_moisture.wall_tangential_interp = ext_dir
+super_droplets_moisture.advection_integrator = forward_euler
 super_droplets_moisture.include_coalescence = false
 super_droplets_moisture.recycle_particles = false
 super_droplets_moisture.diagnostics_interval = 0

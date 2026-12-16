@@ -30,6 +30,13 @@ erf.plot_vars_1 = density theta temp pressure pres_hse qv qc x_velocity y_veloci
 particles.disable_plt = true
 super_droplets_moisture.include_phase_change = true
 super_droplets_moisture.include_advection = true
+# Near-wall MAC velocity interpolation and trajectory integration options:
+#   wall_normal_interp     = linear | lagrange_3node_noslip | lagrange_3node_onesided | divfree_consistent
+#   wall_tangential_interp = ext_dir | foextrap | reflect_odd | divfree_noslip
+#   advection_integrator   = forward_euler | rk2
+super_droplets_moisture.wall_normal_interp = linear
+super_droplets_moisture.wall_tangential_interp = ext_dir
+super_droplets_moisture.advection_integrator = forward_euler
 super_droplets_moisture.include_coalescence = true
 super_droplets_moisture.include_cold_processes = false
 super_droplets_moisture.recycle_particles = false
